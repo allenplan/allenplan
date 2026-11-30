@@ -6,7 +6,7 @@
   "permissions": ["activeTab", "storage", "scripting"],
   "web_accessible_resources": [
     {
-      "resources": ["darsScraper.js", "classes.js"],
+      "resources": ["darsScraper.js", "classes.js", "scraper_scripts/degreeCourseType.js", "scraper_scripts/degreeFilters.js", "scraper_scripts/degreeOrganizers.js"],
       "matches": ["https://myplan.uw.edu/*"]
     }
   ],
