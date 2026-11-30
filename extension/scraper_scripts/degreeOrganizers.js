@@ -35,11 +35,9 @@ function CSRequirementsOrganizer(requirements) {
         const course_amt = getCourseAmt(text);
         if (offsetParentClassList.contains("CSCIELEC") || offsetParentClassList.contains("CSCI-ELEC")) {
             // TODO: make it so that it adds classes on a case by case basis
-            console.log("HERE HERE ", category_num);
             switch (category_num) {
                 // matches order in DARS of the subrequirements
                 case 1:
-                    console.log(course_amt, " ", requirement[i]);
                     for (let j = 0; j < course_amt; j++) {
                         course_list.push(["CSE 4XX", "CSE", 4, "https://www.cs.washington.edu/academics/undergraduate/degree-requirements/courses/#core"]);
                     }
@@ -250,8 +248,10 @@ function CERequirementsOrganizer(requirements) {
                 previous_sibling = previous_sibling.previousElementSibling;
             }
             let honors_boolean = false;
-            if (previous_sibling.children[0].classList.contains("Status_OK")) {
-                honors_boolean = previous_sibling.innerText.match("MATH 134") !== null;
+            if (previous_sibling !== null) {
+                if (previous_sibling.children[0].classList.contains("Status_OK")) {
+                    honors_boolean = previous_sibling.innerText.match("MATH 134") !== null;
+                }
             }
             switch (category_num) {
                 case 1:
@@ -404,7 +404,7 @@ function ArtsAndSciencesOrganizer(requirements) {
         case 3:
             // earned, in-progress, and needs
             if (progress_spans[2].innerText.match("requirement") !== null) {
-                //bleh
+                // TODO: Need more DARS to test with to get accurate calculation
             }
             try {
                 console.log(progress_spans[2].children);
@@ -527,7 +527,8 @@ function EngineeringOrganizer(requirements) {
                     course_list.push(["PHYS 121", "CE-SCI", 5, "alternative: PHYS 141"]);
                     break;
                 case 2:
-                    if (requirements[i].parentElement.firstElementChild.innerText.match("PHYS 141") !== null && !requirements[i].parentElement.firstElementChild.children[0].classList.contains("Status_NO")) {
+                    if (requirements[i].parentElement.firstElementChild.innerText.match("PHYS 141") !== null && 
+                        !requirements[i].parentElement.firstElementChild.children[0].classList.contains("Status_NO")) {
                         course_list.push(["PHYS 142", "CE-SCI", 5, "required"]);
                     } else {
                         course_list.push(["PHYS 122", "CE-SCI", 5, "required"]);
