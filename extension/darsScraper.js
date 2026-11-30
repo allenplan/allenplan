@@ -1,4 +1,4 @@
-import {Course} from './classes.js'
+import { Course } from './classes.js'
 import { returnCourseType } from './scraper_scripts/degreeCourseType.js';
 import { returnFilter } from './scraper_scripts/degreeFilters.js';
 import { returnRequiredOrganizer } from './scraper_scripts/degreeOrganizers.js';
@@ -55,7 +55,7 @@ function getRequiredCourses(major_name, finished_courses) {
  * @returns Course[] an array of courses that the student has finished or is in progress of taking, empty if an error occurs
  * 
  */
-function retrieveFinishedClasses(list) {
+export function retrieveFinishedClasses(list) {
     let return_list = [];
     for (let i = 0; i < list.length; i++) {
         //console.log(list[i][courseNameIndex - 1],list[i][courseTypeIndex - 1],list[i][courseCreditIndex - 1]);
@@ -87,6 +87,37 @@ function retrieveFinishedClasses(list) {
     }
     return return_list;
 }
+
+/**
+ * Encapsulates requirements into Course class.
+ * 
+ * @param {*} list a 2-d list of strings and an array that hold the fields to the Course class
+ * @requires list has the strings ordered as [name, [courseType], index, notes] in the inner array
+ * @returns list of Course classes that indicate what type of courses the user should be taking
+ */
+export function retrieveRequiredClasses(list) {
+    let return_list = [];
+    for (let i = 0; i < list.length; i++) {
+        //console.log(list[i][courseNameIndex - 1],list[i][courseTypeIndex - 1], list[i][courseCreditIndex - 1],list[i][3]);
+        if (list[i].length !== 4) {
+            throw new Error("Invalid size of array for finished course." +
+                            "Size was: " + list[i].length + " for index " + i);
+        }
+        let finished_course;
+        try {
+            finished_course = new Course(list[i][courseNameIndex - 1],
+                                         [list[i][courseTypeIndex - 1]],
+                                         list[i][courseCreditIndex - 1],
+                                         list[i][3]);
+        } catch (error) {
+            console.log(error);
+            return [];
+        }
+        return_list.push(finished_course);
+    }
+    return return_list;
+}
+
 /**
  * Reads the document DOM of the DARS audit degree for all the classes that the user has finished and
  * encapsulates in a course Class
@@ -126,35 +157,7 @@ function parseFinishedCourses(major_name) {
     }
     return finished_courses;
 }
-/**
- * Encapsulates requirements into Course class.
- * 
- * @param {*} list a 2-d list of strings and an array that hold the fields to the Course class
- * @requires list has the strings ordered as [name, [courseType], index, notes] in the inner array
- * @returns list of Course classes that indicate what type of courses the user should be taking
- */
-function retrieveRequiredClasses(list) {
-    let return_list = [];
-    for (let i = 0; i < list.length; i++) {
-        //console.log(list[i][courseNameIndex - 1],list[i][courseTypeIndex - 1], list[i][courseCreditIndex - 1],list[i][3]);
-        if (list[i].length !== 4) {
-            throw new Error("Invalid size of array for finished course." +
-                            "Size was: " + list[i].length + "for index " + i);
-        }
-        let finished_course;
-        try {
-            finished_course = new Course(list[i][courseNameIndex - 1],
-                                         [list[i][courseTypeIndex - 1]],
-                                         list[i][courseCreditIndex - 1],
-                                         list[i][3]);
-        } catch (error) {
-            console.log(error);
-            return [];
-        }
-        return_list.push(finished_course);
-    }
-    return return_list;
-}
+
 /**
  * Reads the document DOM of the DARS audit degree for all the degree sections that the user has not finished and
  * encapsulates in a course Class

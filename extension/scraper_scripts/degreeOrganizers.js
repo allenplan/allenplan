@@ -32,7 +32,6 @@ function CSRequirementsOrganizer(requirements) {
         const offsetParentClassList = requirements[i].offsetParent.classList;
         const text = requirements[i].innerText;
         const category_num = getCategoryNum(text);
-        const credits_amt = getCreditsAmt(text);
         const course_amt = getCourseAmt(text);
         if (offsetParentClassList.contains("CSCIELEC") || offsetParentClassList.contains("CSCI-ELEC")) {
             // TODO: make it so that it adds classes on a case by case basis
