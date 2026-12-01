@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {groupSchedule, isImportedDars, scheduleFromDars, planDarsSchedule, parseDesiredCourses, scheduleQuarters} from '../extension/schedule.mjs';
+import {groupSchedule, isImportedDars, scheduleFromDars, planDarsSchedule, parseDesiredCourses, scheduleQuarters} from '../extension/scripts/schedule.mjs';
 
 test('start quarter controls ordering, year rollover, and empty quarter labels', () => {
   const options = {startQuarter: 'Autumn', startYear: 2032};

@@ -34,7 +34,7 @@ async function loadPlanner(t, initial, storage = {}) {
   globalThis.window = {
     location: {hash: initial ? `#${encodeURIComponent(JSON.stringify(initial))}` : ''},
     history: {replaceState: (_state, _title, url) => {
-      window.location.hash = new URL(url, 'chrome-extension://test/schedule.html').hash;
+      window.location.hash = new URL(url, 'chrome-extension://test/pages/schedule.html').hash;
     }},
   };
   let audit = [[], []];
@@ -54,7 +54,7 @@ async function loadPlanner(t, initial, storage = {}) {
     code: 'CSE 401', title: 'Compilers', credits_min: 4, credits_max: 4,
     prerequisite_courses: [],
   }]});
-  await import(`../extension/schedule-page.js?test=${plannerInstance++}`);
+  await import(`../extension/scripts/schedule-page.js?test=${plannerInstance++}`);
   await new Promise((resolve) => setImmediate(resolve));
   return {
     element,
@@ -250,16 +250,16 @@ test('Computer Engineering major loads uw_ce catalogs instead of uw_cse core/fun
   element('#max-cs-courses').value = '1';
   await element('#generate-schedule').listeners.click();
   assert.deepEqual(fetched.sort(), [
-    'uw_ce_core_courses.json',
-    'uw_ce_fundamental_courses.json',
-    'uw_cse_courses.json',
-    'uw_ee_courses.json',
+    'data/uw_ce_core_courses.json',
+    'data/uw_ce_fundamental_courses.json',
+    'data/uw_cse_courses.json',
+    'data/uw_ee_courses.json',
   ]);
   const {groups, warnings} = JSON.parse(decodeURIComponent(window.location.hash.slice(1)));
   assert.deepEqual(warnings, []);
   // E E 205 (fundamental) is prioritized over CSE 474 (CE core, which beats CS-only core like CSE 421).
   assert.equal(groups[0].courses[0].code, 'E E 205');
-  const ceCore = JSON.parse(await fs.readFile('./extension/uw_ce_core_courses.json', 'utf8'));
+  const ceCore = JSON.parse(await fs.readFile('./extension/data/uw_ce_core_courses.json', 'utf8'));
   const ceCoreCodes = new Set(ceCore.map((course) => course.code));
   assert.ok(ceCoreCodes.has(groups[1].courses[0].code));
 });
@@ -279,9 +279,9 @@ test('Computer Science major uses uw_cse catalogs and does not load uw_ce catalo
   ]);
   await element('#generate-schedule').listeners.click();
   assert.deepEqual(fetched.sort(), [
-    'uw_cse_core_courses.json',
-    'uw_cse_courses.json',
-    'uw_cse_fundamental_courses.json',
+    'data/uw_cse_core_courses.json',
+    'data/uw_cse_courses.json',
+    'data/uw_cse_fundamental_courses.json',
   ]);
 });
 
@@ -301,11 +301,11 @@ test('Data Science major loads uw_csed catalogs and prioritizes DS fundamentals 
   element('#max-cs-courses').value = '1';
   await element('#generate-schedule').listeners.click();
   assert.deepEqual(fetched.sort(), [
-    'uw_cse_core_courses.json',
-    'uw_cse_courses.json',
-    'uw_cse_fundamental_courses.json',
-    'uw_csed_courses.json',
-    'uw_csed_fundamental_courses.json',
+    'data/uw_cse_core_courses.json',
+    'data/uw_cse_courses.json',
+    'data/uw_cse_fundamental_courses.json',
+    'data/uw_csed_courses.json',
+    'data/uw_csed_fundamental_courses.json',
   ]);
   const {groups, warnings} = JSON.parse(decodeURIComponent(window.location.hash.slice(1)));
   assert.deepEqual(warnings, []);

@@ -24,7 +24,7 @@ const CATALOG_FILES = {
  * @return {!Promise<!Array<!Object>>} Parsed catalog entries.
  */
 async function loadCatalog(path) {
-  const response = await fetch(chrome.runtime.getURL(path));
+  const response = await fetch(chrome.runtime.getURL(`data/${path}`));
   if (!response.ok) throw new Error('Unable to load the course catalog.');
   return response.json();
 }

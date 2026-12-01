@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 const darsUrl = 'https://myplan.uw.edu/audit/#/degree';
-const plannerUrl = 'chrome-extension://test/schedule.html';
+const plannerUrl = 'chrome-extension://test/pages/schedule.html';
 const otherUrl = 'https://example.org/';
 const existingAudit = [['CSE 100'], ['CSE 200']];
 const newAudit = [[{name: 'CSE 101'}], [{name: 'CSE 201'}]];
@@ -68,7 +68,7 @@ async function loadPopup(t, audit, url, {major = 'Computer Science', info} = {})
     delete globalThis.chrome;
     delete globalThis.window;
   });
-  await import(`../extension/popup.js?test=${popupInstance++}`);
+  await import(`../extension/scripts/popup.js?test=${popupInstance++}`);
   await new Promise((resolve) => setImmediate(resolve));
   return {
     element, opened, writes, removals,
@@ -113,7 +113,7 @@ for (const [name, audit, url, buttons] of cases) {
 }
 
 test('Help is hidden on the Help page and available again after navigation', async (t) => {
-  const ui = await loadPopup(t, existingAudit, 'chrome-extension://test/help.html#planner');
+  const ui = await loadPopup(t, existingAudit, 'chrome-extension://test/pages/help.html#planner');
   assert.equal(ui.element('open-help').hidden, true);
   assert.deepEqual(ui.visible(), ['open-planner', 'open-dars', 'delete-imported-data']);
   await ui.navigate(otherUrl);
