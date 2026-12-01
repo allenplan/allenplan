@@ -1,8 +1,29 @@
 import {CourseGraph} from './course-graph.js';
-import {ScheduleCalculator, splitGenEdRequirements} from './schedule-calculator.js';
+import {ScheduleCalculator, addEquivalentCompletions, splitGenEdRequirements} from './schedule-calculator.js';
 import {courseCode, resolveRequirements} from './requirement-resolver.js';
 
 const QUARTERS = ['Autumn', 'Winter', 'Spring'];
+
+/**
+ * Returns whether a saved degree major name refers to Computer Engineering.
+ * @param {string=} major Major label stored with an imported audit.
+ * @return {boolean} Whether CE rules and catalogs apply.
+ */
+export function isCeMajor(major) {
+  const normalized = String(major ?? '').trim().toLowerCase();
+  return normalized === 'computer engineering' || normalized === 'ce';
+}
+
+/**
+ * Returns whether a saved degree major name refers to Computer Science: Data Science.
+ * @param {string=} major Major label stored with an imported audit.
+ * @return {boolean} Whether Data Science catalogs apply.
+ */
+export function isDsMajor(major) {
+  const normalized = String(major ?? '').trim().toLowerCase().replace(/\s*:\s*/g, ': ');
+  return normalized === 'computer science: data science' || normalized === 'ds' ||
+      normalized === 'data science';
+}
 
 /**
  * Returns three consecutive academic quarters, skipping summer.
@@ -78,13 +99,15 @@ export function planDarsSchedule(audit, catalog, coreCatalog = [], options = {})
   }
   const [finished, required] = audit;
   const quarters = scheduleQuarters(options);
-  const {maxCourses = 3, desired: requested = []} = options;
+  const {maxCourses = 3, desired: requested = [], fundamentalCatalog = []} = options;
+  const computerEngineering = Boolean(options.computerEngineering) || isCeMajor(options.major);
   if (!Number.isInteger(maxCourses) || maxCourses < 0 || maxCourses > 4) {
     throw new Error('Choose a maximum of 0 to 4 CS classes per quarter.');
   }
   const graph = CourseGraph.fromCatalog(catalog);
   const entries = new Map(catalog.map((entry) => [entry.code, entry]));
   const completed = new Set(finished.map(courseCode));
+  if (computerEngineering) addEquivalentCompletions(completed);
   const {resolverRequirements, genEds, warnings: genEdWarnings} = splitGenEdRequirements(required);
   const {desired, warnings} = resolveRequirements(
       resolverRequirements, completed, graph, catalog, coreCatalog);
@@ -97,9 +120,20 @@ export function planDarsSchedule(audit, catalog, coreCatalog = [], options = {})
       warnings.push(`${code}: this desired course is not supported by the planning catalog.`);
     }
   }
+  const wanted = new Set(desired);
+  for (const target of desired) {
+    graph.requiredFor(target, completed).courses.forEach((code) => wanted.add(code));
+  }
+  const fundamental = new Set(
+      fundamentalCatalog.map(courseCode).filter((code) => wanted.has(code)));
+  const core = new Set(
+      coreCatalog.map(courseCode).filter((code) => wanted.has(code)));
   const plan = ScheduleCalculator.planQuarters(
       graph, completed, quarters, {
         desired,
+        fundamental,
+        core,
+        computerEngineering,
         maxCourses,
         maxCredits: 18,
         remainingGenEds: genEds,

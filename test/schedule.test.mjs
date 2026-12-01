@@ -224,3 +224,26 @@ test('gen-ed credits beyond the planning horizon remain visible as warnings', ()
   assert.equal(courses.reduce((sum, course) => sum + course.credits, 0), 45);
   assert.ok(warnings.some((warning) => warning.includes('55 gen-ed credits')));
 });
+
+test('Computer Engineering mode schedules E E courses, prioritizes CE fundamentals, and suppresses equivalents', () => {
+  const ceCatalog = [
+    entry('E E 205'),
+    entry('E E 215'),
+    entry('CSE 369'),
+    entry('CSE 371', [['E E 205', 'E E 215'], ['E E 271', 'CSE 369']], 5),
+    entry('CSE 401'),
+  ];
+  const {courses, warnings} = planDarsSchedule(
+      [['E E 215'], ['E E 205', 'CSE 369', 'CSE 371', {name: 'CSE 4XX', notes: '#core'}]],
+      ceCatalog,
+      [{code: 'CSE 401'}],
+      {
+        major: 'Computer Engineering',
+        fundamentalCatalog: [{code: 'E E 205'}, {code: 'CSE 369'}, {code: 'CSE 371'}],
+        maxCourses: 1,
+      },
+  );
+  assert.deepEqual(warnings, []);
+  // E E 205 is satisfied by E E 215; CSE 369 (fundamental) unlocks CSE 371 (fundamental) ahead of CSE 401 (core).
+  assert.deepEqual(courses.map((course) => course.code), ['CSE 369', 'CSE 371', 'CSE 401']);
+});

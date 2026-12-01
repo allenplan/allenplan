@@ -213,7 +213,9 @@ async function regenerateSchedule() {
     if (!auditAvailable) throw new Error('Import your DARS audit through the AllenPlan popup first.');
     const {desiredCourses: draft, ...limits} = readPreferences();
     const options = {...limits, desired: parseDesiredCourses(draft)};
-    const {courses, warnings} = await generateFromAudit(importedDars, options);
+    const generationOptions = importedDarsInfo?.major ?
+        {...options, major: importedDarsInfo.major} : options;
+    const {courses, warnings} = await generateFromAudit(importedDars, generationOptions);
     if (change !== auditChange) return;
     const data = {groups: groupSchedule(courses, undefined, scheduleQuarters(options)), warnings, options,
       auditImportedAt: importedDarsInfo?.importedAt ?? null};
