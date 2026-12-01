@@ -48,7 +48,7 @@ To update the extension after making changes, go to the Extensions tab, select `
 3. With the audit open, click the AllenPlan extension icon and select **Import DARS**.
 4. In the planner that opens, choose your preferences and select **Generate schedule**.
 
-## Expiriencing Bugs?
+## Experiencing Bugs?
 
 Please open a Github issue, including the following information:
 1. Describe the bug.
