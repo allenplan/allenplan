@@ -47,3 +47,12 @@ To update the extension after making changes, go to the Extensions tab, select `
 2. Sign in to MyPlan if prompted. Select Computer Science, Computer Science: Data Science, or Computer Engineering and open the completed audit.
 3. With the audit open, click the AllenPlan extension icon and select **Import DARS**.
 4. In the planner that opens, choose your preferences and select **Generate schedule**.
+
+## Experiencing Bugs?
+
+Please open a Github issue, including the following information:
+1. Describe the bug.
+2. Steps to reproduce the bug.
+3. Expected behaivor.
+4. Device's OS, browser and version.
+5. Any additional context.

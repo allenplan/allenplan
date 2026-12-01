@@ -1,0 +1,24 @@
+name = "allenplan-offerings"
+main = "src/index.js"
+compatibility_date = "2026-11-20"
+
+# Daily at 13:00 UTC (5 AM PST / 6 AM PDT).
+[triggers]
+crons = ["0 13 * * *"]
+
+# Created with: npx wrangler kv namespace create OFFERINGS
+# (`wrangler dev` uses a local simulation, not this namespace.)
+[[kv_namespaces]]
+binding = "OFFERINGS"
+id = "1f313014514c49c39bc93c65bbe2df25"
+
+[vars]
+USER_AGENT = "AllenPlan-offerings/1.0"
+
+# Workers Logs, so the cron's status line shows up in the dashboard.
+[observability]
+enabled = true
+
+# Secret (not in this file): REFRESH_TOKEN, for POST /v1/refresh.
+#   npx wrangler secret put REFRESH_TOKEN
+# Locally: put REFRESH_TOKEN=... in server/.dev.vars (gitignored).
