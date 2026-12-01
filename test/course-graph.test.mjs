@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import fs from 'node:fs/promises';
-import { CourseGraph } from '../extension/course-graph.js';
+import { CourseGraph } from '../extension/scripts/course-graph.js';
 
 test('CourseGraph: Graph from fromCatalog() contains all courses and prereqs', async () => {
-  const json = await fs.readFile('./extension/uw_cse_courses.json', 'utf8', async (err, data) => {
+  const json = await fs.readFile('./extension/data/uw_cse_courses.json', 'utf8', async (err, data) => {
     return data;
   });
   const courses = await JSON.parse(json);
@@ -41,7 +41,7 @@ test('CourseGraph: addCourse() twice with the same prerequisites does not duplic
 });
 
 test('CourseGraph: has() functions correctly', async () => {
-  const json = await fs.readFile('./extension/uw_cse_courses.json', 'utf8', async (err, data) => {
+  const json = await fs.readFile('./extension/data/uw_cse_courses.json', 'utf8', async (err, data) => {
     return data;
   });
   const courses = await JSON.parse(json);
@@ -64,7 +64,7 @@ test('CourseGraph: has() functions correctly', async () => {
 });
 
 test('CourseGraph: getCourse() has correct credit and prereqs', async () => {
-  const json = await fs.readFile('./extension/uw_cse_courses.json', 'utf8', async (err, data) => {
+  const json = await fs.readFile('./extension/data/uw_cse_courses.json', 'utf8', async (err, data) => {
     return data;
   });
   const courses = await JSON.parse(json);
@@ -83,7 +83,7 @@ test('CourseGraph: getCourse() has correct credit and prereqs', async () => {
 });
 
 test('CourseGraph: getDependents() gives all dependents', async () => {
-  const json = await fs.readFile('./extension/uw_cse_courses.json', 'utf8', async (err, data) => {
+  const json = await fs.readFile('./extension/data/uw_cse_courses.json', 'utf8', async (err, data) => {
     return data;
   });
   const courses = await JSON.parse(json);
@@ -99,7 +99,7 @@ test('CourseGraph: getDependents() gives all dependents', async () => {
 });
 
 test('CourseGraph: getDependents() returns an empty set for a course not in the graph', async () => {
-  const json = await fs.readFile('./extension/uw_cse_courses.json', 'utf8', async (err, data) => {
+  const json = await fs.readFile('./extension/data/uw_cse_courses.json', 'utf8', async (err, data) => {
     return data;
   });
   const courses = await JSON.parse(json);
@@ -110,7 +110,7 @@ test('CourseGraph: getDependents() returns an empty set for a course not in the 
 });
 
 test('CourseGraph: getDependents() works for a prerequisite outside the catalog', async () => {
-  const json = await fs.readFile('./extension/uw_cse_courses.json', 'utf8', async (err, data) => {
+  const json = await fs.readFile('./extension/data/uw_cse_courses.json', 'utf8', async (err, data) => {
     return data;
   });
   const courses = await JSON.parse(json);
@@ -120,7 +120,7 @@ test('CourseGraph: getDependents() works for a prerequisite outside the catalog'
 });
 
 test('CourseGraph: prereqsSatisfied() returns correct answer and after change', async () => {
-  const json = await fs.readFile('./extension/uw_cse_courses.json', 'utf8', async (err, data) => {
+  const json = await fs.readFile('./extension/data/uw_cse_courses.json', 'utf8', async (err, data) => {
     return data;
   });
   const courses = await JSON.parse(json);
@@ -135,7 +135,7 @@ test('CourseGraph: prereqsSatisfied() returns correct answer and after change', 
 });
 
 test('CourseGraph: prereqsSatisfied() is false for a course not in the graph', async () => {
-  const json = await fs.readFile('./extension/uw_cse_courses.json', 'utf8', async (err, data) => {
+  const json = await fs.readFile('./extension/data/uw_cse_courses.json', 'utf8', async (err, data) => {
     return data;
   });
   const courses = await JSON.parse(json);
@@ -145,7 +145,7 @@ test('CourseGraph: prereqsSatisfied() is false for a course not in the graph', a
 });
 
 test('CourseGraph: prereqsSatisfied() is true with nothing completed when a course has no prerequisites', async () => {
-  const json = await fs.readFile('./extension/uw_cse_courses.json', 'utf8', async (err, data) => {
+  const json = await fs.readFile('./extension/data/uw_cse_courses.json', 'utf8', async (err, data) => {
     return data;
   });
   const courses = await JSON.parse(json);
@@ -155,7 +155,7 @@ test('CourseGraph: prereqsSatisfied() is true with nothing completed when a cour
 });
 
 test('CourseGraph: prereqsSatisfied() needs one course from every group, and any one from each', async () => {
-  const json = await fs.readFile('./extension/uw_cse_courses.json', 'utf8', async (err, data) => {
+  const json = await fs.readFile('./extension/data/uw_cse_courses.json', 'utf8', async (err, data) => {
     return data;
   });
   const courses = await JSON.parse(json);
@@ -167,7 +167,7 @@ test('CourseGraph: prereqsSatisfied() needs one course from every group, and any
 });
 
 test('CourseGraph: getEligibleCourses() returns correct answer and after change', async () => {
-  const json = await fs.readFile('./extension/uw_cse_courses.json', 'utf8', async (err, data) => {
+  const json = await fs.readFile('./extension/data/uw_cse_courses.json', 'utf8', async (err, data) => {
     return data;
   });
   const courses = await JSON.parse(json);
@@ -194,7 +194,7 @@ test('CourseGraph: getEligibleCourses() returns correct answer and after change'
 });
 
 test('CourseGraph: getEligibleCourses() with nothing completed returns only schedulable courses with no prerequisites', async () => {
-  const json = await fs.readFile('./extension/uw_cse_courses.json', 'utf8', async (err, data) => {
+  const json = await fs.readFile('./extension/data/uw_cse_courses.json', 'utf8', async (err, data) => {
     return data;
   });
   const courses = await JSON.parse(json);
@@ -211,7 +211,7 @@ test('CourseGraph: getEligibleCourses() with nothing completed returns only sche
 });
 
 test('CourseGraph: getEligibleCourses() leaves out courses that are already completed', async () => {
-  const json = await fs.readFile('./extension/uw_cse_courses.json', 'utf8', async (err, data) => {
+  const json = await fs.readFile('./extension/data/uw_cse_courses.json', 'utf8', async (err, data) => {
     return data;
   });
   const courses = await JSON.parse(json);
@@ -222,7 +222,7 @@ test('CourseGraph: getEligibleCourses() leaves out courses that are already comp
 });
 
 test('CourseGraph: getEligibleCourses() does not modify the completed set', async () => {
-  const json = await fs.readFile('./extension/uw_cse_courses.json', 'utf8', async (err, data) => {
+  const json = await fs.readFile('./extension/data/uw_cse_courses.json', 'utf8', async (err, data) => {
     return data;
   });
   const courses = await JSON.parse(json);
@@ -242,7 +242,7 @@ test('CourseGraph: getEligibleCourses() returns an empty list for an empty graph
 });
 
 test('CourseGraph: requiredFor() finds shortest chain to CSE 403', async () => {
-  const json = await fs.readFile('./extension/uw_cse_courses.json', 'utf8', async (err, data) => {
+  const json = await fs.readFile('./extension/data/uw_cse_courses.json', 'utf8', async (err, data) => {
     return data;
   });
   const courses = await JSON.parse(json);
@@ -254,7 +254,7 @@ test('CourseGraph: requiredFor() finds shortest chain to CSE 403', async () => {
 });
 
 test('CourseGraph: getCourse() returns the stored record', async () => {
-  const json = await fs.readFile('./extension/uw_cse_courses.json', 'utf8', async (err, data) => {
+  const json = await fs.readFile('./extension/data/uw_cse_courses.json', 'utf8', async (err, data) => {
     return data;
   });
   const courses = await JSON.parse(json);
@@ -269,7 +269,7 @@ test('CourseGraph: getCourse() returns the stored record', async () => {
 });
 
 test('CourseGraph: getCourse() returns undefined for unknown courses and outside prerequisites', async () => {
-  const json = await fs.readFile('./extension/uw_cse_courses.json', 'utf8', async (err, data) => {
+  const json = await fs.readFile('./extension/data/uw_cse_courses.json', 'utf8', async (err, data) => {
     return data;
   });
   const courses = await JSON.parse(json);

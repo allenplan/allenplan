@@ -167,7 +167,7 @@ function clearSchedule() {
   const notice = document.querySelector('#schedule-warnings');
   notice.hidden = true;
   notice.replaceChildren();
-  if (window.location.hash) window.history.replaceState(null, '', chrome.runtime.getURL('schedule.html'));
+  if (window.location.hash) window.history.replaceState(null, '', chrome.runtime.getURL('pages/schedule.html'));
 }
 
 /** Updates generation controls when the saved audit becomes available or changes. */

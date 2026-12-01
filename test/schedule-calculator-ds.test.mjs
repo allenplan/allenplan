@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import fs from 'node:fs/promises';
-import { CourseGraph } from '../extension/course-graph.js';
-import { ScheduleCalculator } from '../extension/schedule-calculator.js';
+import { CourseGraph } from '../extension/scripts/course-graph.js';
+import { ScheduleCalculator } from '../extension/scripts/schedule-calculator.js';
 
 /** Builds Data Science scheduling inputs from the combined CSE and CSE D catalogs. */
 async function loadDataScienceSchedulingInputs() {
   const [cseJson, csedJson, cseCoreJson, cseFundamentalJson, csedFundamentalJson] = await Promise.all([
-    fs.readFile('./extension/uw_cse_courses.json', 'utf8'),
-    fs.readFile('./extension/uw_csed_courses.json', 'utf8'),
-    fs.readFile('./extension/uw_cse_core_courses.json', 'utf8'),
-    fs.readFile('./extension/uw_cse_fundamental_courses.json', 'utf8'),
-    fs.readFile('./extension/uw_csed_fundamental_courses.json', 'utf8'),
+    fs.readFile('./extension/data/uw_cse_courses.json', 'utf8'),
+    fs.readFile('./extension/data/uw_csed_courses.json', 'utf8'),
+    fs.readFile('./extension/data/uw_cse_core_courses.json', 'utf8'),
+    fs.readFile('./extension/data/uw_cse_fundamental_courses.json', 'utf8'),
+    fs.readFile('./extension/data/uw_csed_fundamental_courses.json', 'utf8'),
   ]);
   const catalog = [...JSON.parse(cseJson), ...JSON.parse(csedJson)];
   const fundamentalCourses = [...JSON.parse(cseFundamentalJson), ...JSON.parse(csedFundamentalJson)];

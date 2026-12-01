@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import fs from 'node:fs/promises';
-import { CourseGraph } from '../extension/course-graph.js';
-import { ScheduleCalculator, splitGenEdRequirements } from '../extension/schedule-calculator.js';
-import { resolveRequirements } from '../extension/requirement-resolver.js';
+import { CourseGraph } from '../extension/scripts/course-graph.js';
+import { ScheduleCalculator, splitGenEdRequirements } from '../extension/scripts/schedule-calculator.js';
+import { resolveRequirements } from '../extension/scripts/requirement-resolver.js';
 
 /** Catalog entry in the same shape as uw_cse_courses.json. */
 function entry(code, prerequisite_courses = [], credits = 4) {
@@ -29,8 +29,8 @@ test('ScheduleCalculator: scoreEligible() only scores eligible courses', () => {
 
 test('ScheduleCalculator: scoreEligible() applies correct scores to different course types', async () => {
   const [fundamentalJson, coreJson] = await Promise.all([
-    fs.readFile('./extension/uw_cse_fundamental_courses.json', 'utf8'),
-    fs.readFile('./extension/uw_cse_core_courses.json', 'utf8'),
+    fs.readFile('./extension/data/uw_cse_fundamental_courses.json', 'utf8'),
+    fs.readFile('./extension/data/uw_cse_core_courses.json', 'utf8'),
   ]);
   const fundamentalCourses = new Set(JSON.parse(fundamentalJson).map((course) => course.code));
   const coreCourses = new Set(JSON.parse(coreJson).map((course) => course.code));
@@ -139,7 +139,7 @@ test('ScheduleCalculator: planQuarters() adds no placeholders when the CSE cours
 });
 
 test('ScheduleCalculator: rows the splitter keeps still get the resolver\'s own warnings', async () => {
-  const realCatalog = JSON.parse(await fs.readFile('./extension/uw_cse_courses.json', 'utf8'));
+  const realCatalog = JSON.parse(await fs.readFile('./extension/data/uw_cse_courses.json', 'utf8'));
   const graph = CourseGraph.fromCatalog(realCatalog);
   const { resolverRequirements } = splitGenEdRequirements([
     { name: 'XXX', courseType: 'W', credits: 10 }, // handled by placeholders, so no warning

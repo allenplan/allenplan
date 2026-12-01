@@ -1,11 +1,11 @@
-import csCoreCatalog from './uw_cse_core_courses.json' with {type: 'json'};
+import csCoreCatalog from '../data/uw_cse_core_courses.json' with {type: 'json'};
 
 const csCoreCourses = csCoreCatalog.filter(({code}) => code !== 'CSE 331');
 const csCapstones = ['CSE 428', 'CSE 460', 'CSE 475', 'CSE 481', 'CSE 482'];
 
 let savedMajor;
 if (globalThis.location?.protocol === 'chrome-extension:' &&
-    globalThis.location.pathname === '/schedule.html') {
+    globalThis.location.pathname === '/pages/schedule.html') {
   const key = 'importedDarsInfo';
   let changed = false;
   chrome.storage.onChanged.addListener((changes, area) => {
