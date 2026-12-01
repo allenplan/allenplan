@@ -1,5 +1,5 @@
 import {CourseGraph} from './course-graph.js';
-import {ScheduleCalculator, addEquivalentCompletions, splitGenEdRequirements} from './schedule-calculator.js';
+import {ScheduleCalculator, addEquivalentCompletions, isLanguageType, splitGenEdRequirements} from './schedule-calculator.js';
 import {courseCode, resolveRequirements} from './requirement-resolver.js';
 
 const QUARTERS = ['Autumn', 'Winter', 'Spring'];
@@ -108,7 +108,16 @@ export function planDarsSchedule(audit, catalog, coreCatalog = [], options = {})
   const entries = new Map(catalog.map((entry) => [entry.code, entry]));
   const completed = new Set(finished.map(courseCode));
   if (computerEngineering) addEquivalentCompletions(completed);
-  const {resolverRequirements, genEds, warnings: genEdWarnings} = splitGenEdRequirements(required);
+  let earnedLangCredits;
+  for (const course of finished) {
+    if (![course?.courseType].flat().some(isLanguageType)) continue;
+    const credits = Number(course.credits);
+    if (Number.isFinite(credits) && credits >= 0) {
+      earnedLangCredits = (earnedLangCredits ?? 0) + credits;
+    }
+  }
+  const {resolverRequirements, genEds, warnings: genEdWarnings} =
+      splitGenEdRequirements(required, earnedLangCredits);
   const {desired, warnings} = resolveRequirements(
       resolverRequirements, completed, graph, catalog, coreCatalog);
   warnings.push(...genEdWarnings);
@@ -137,6 +146,7 @@ export function planDarsSchedule(audit, catalog, coreCatalog = [], options = {})
         maxCourses,
         maxCredits: 18,
         remainingGenEds: genEds,
+        earnedLangCredits,
       });
   const courses = plan.flatMap(({quarter, courses, placeholders = []}) => [
     ...courses.map((code) => ({

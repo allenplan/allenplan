@@ -217,6 +217,28 @@ test('gen-ed-only plans retain template labels, types and partial credits throug
   assert.deepEqual(audit, before);
 });
 
+test('language placeholders account for completed courses in imported DARS audits', () => {
+  const options = {maxCourses: 0, startQuarter: 'Winter', startYear: 2027};
+  const quarters = scheduleQuarters(options);
+  for (let earnedCourses = 0; earnedCourses <= 3; earnedCourses++) {
+    const finished = Array.from({length: earnedCourses}, (_, i) => ({
+      name: `SPAN ${101 + i}`, courseType: ['A&H', 'FORLANG'], credits: 5,
+    }));
+    const required = [{name: 'XXX', courseType: ['FORLANG'], credits: 15}];
+    const {courses, warnings} = planDarsSchedule([finished, required], [], [], options);
+    assert.deepEqual(courses.map(({type, quarter, credits}) => [type, quarter, credits]),
+        quarters.slice(earnedCourses).map((quarter) => ['LANG', quarter, 5]));
+    assert.deepEqual(warnings, []);
+  }
+});
+
+test('remaining LANG credits can indicate progress when the audit has no typed course history', () => {
+  const required = [{name: 'XXX', courseType: ['LANG'], credits: 5}];
+  const {courses, warnings} = planDarsSchedule([[], required], []);
+  assert.deepEqual(courses.map(({type, quarter, credits}) => [type, quarter, credits]), [['LANG', 'Spring', 5]]);
+  assert.deepEqual(warnings, []);
+});
+
 test('gen-ed credits beyond the planning horizon remain visible as warnings', () => {
   const {courses, warnings} = planDarsSchedule([[], [
     {name: 'XXX', courseType: ['W'], credits: 100},
