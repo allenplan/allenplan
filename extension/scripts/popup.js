@@ -1,8 +1,8 @@
 import {DARS_ROOT, getDarsMajor, importDarsFromTab, isDarsTab} from './dars-import.js';
 import {isImportedDars} from './schedule.mjs';
 
-const PLANNER_URL = chrome.runtime.getURL('schedule.html');
-const HELP_URL = chrome.runtime.getURL('help.html');
+const PLANNER_URL = chrome.runtime.getURL('pages/schedule.html');
+const HELP_URL = chrome.runtime.getURL('pages/help.html');
 
 const actions = document.querySelector('#popup-actions');
 const importButton = document.querySelector('#import-dars');

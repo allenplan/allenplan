@@ -12,9 +12,9 @@ test('Help opens on first install and stays closed on updates', async (t) => {
     tabs: {create: async ({url}) => { opened.push(url); }},
   };
   t.after(() => { delete globalThis.chrome; });
-  await import('../extension/background.js');
+  await import('../extension/scripts/background.js');
   await installed({reason: 'install'});
   await installed({reason: 'update'});
   await installed({reason: 'chrome_update'});
-  assert.deepEqual(opened, ['chrome-extension://test/help.html#first-install']);
+  assert.deepEqual(opened, ['chrome-extension://test/pages/help.html#first-install']);
 });

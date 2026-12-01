@@ -34,18 +34,17 @@ export class CourseGraph {
 
   /**
    * Whether a catalog entry is something the planner should place on a schedule e.g., undergraduate
-   * CSE courses with a fixed credit value that can only be taken once. Variable-credit / repeatable
-   * topics courses (CSE 390, 490, ...) and graduate courses are excluded.
+   * CSE, E E, or SOC courses that can only be taken once. Variable-credit repeatable topics courses
+   * (CSE 390, 490, ...) and graduate courses are excluded.
    */
   static #isSchedulable(entry) {
     // Extract course code
-    const match = /^CSE (\d+)$/.exec(entry.code);
+    const match = /^(?:CSE|E E|SOC) (\d+)$/.exec(entry.code);
     if (!match) return false;
     const level = Number(match[1]);
     return (
       level < 500 &&
       entry.credits_min != null &&
-      entry.credits_min === entry.credits_max &&
       entry.max_total_credits == null
     );
   }
