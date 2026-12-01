@@ -150,6 +150,10 @@ export const WEIGHTS = { desired: 100, prereq: 10, fundamental: 2, core: 1 };
 export const DEFAULT_MAX_TOTAL_COURSES = 5;
 export const DEFAULT_MAX_TOTAL_CREDITS = 18;
 
+const LANGUAGE_COURSE_CREDITS = 5;
+const LANGUAGE_SEQUENCE_QUARTERS = 3;
+const LANGUAGE_SEQUENCE_CREDITS = LANGUAGE_COURSE_CREDITS * LANGUAGE_SEQUENCE_QUARTERS;
+
 // Temporary equivalences for Computer Engineering requirements. Completing either course in a
 // group satisfies the other course wherever the schedule calculator checks completion.
 const COMPLETION_EQUIVALENCES = [
@@ -199,6 +203,29 @@ export function genEdRequirements({ divCredits = 5, langCredits = 0 } = {}) {
 }
 
 /**
+ * Counts taken gen-ed credits by type, including courses that satisfy multiple types.
+ * @param {[string, string|string[], number][]} takenGenEds
+ * @returns {Map<string, number>}
+ */
+function countGenEdCredits(takenGenEds) {
+  const earned = new Map();
+  for (const entry of takenGenEds) {
+    if (!Array.isArray(entry) || entry.length < 3) {
+      throw new TypeError(`takenGenEds entries must be [name, courseType, credits]; got ${JSON.stringify(entry)}`);
+    }
+    const [name, courseType, rawCredits] = entry;
+    const credits = Number(rawCredits);
+    if (!Number.isFinite(credits) || credits < 0) {
+      throw new TypeError(`takenGenEds credits for ${JSON.stringify(name)} must be a non-negative number; got ${JSON.stringify(rawCredits)}`);
+    }
+    for (const type of new Set([courseType].flat().map((type) => isLanguageType(type) ? 'LANG' : type))) {
+      earned.set(type, (earned.get(type) ?? 0) + credits);
+    }
+  }
+  return earned;
+}
+
+/**
  * How many credits are still needed in each requirement type.
  *
  * Each taken course is `[name, courseType, credits]`. `courseType` is a type like 'A&H', or an
@@ -211,20 +238,7 @@ export function genEdRequirements({ divCredits = 5, langCredits = 0 } = {}) {
  * @throws {TypeError} when an entry isn't `[name, courseType, credits]` with a non-negative number
  */
 export function remainingGenEdCredits(takenGenEds, requirements = genEdRequirements()) {
-  const earned = new Map();
-  for (const entry of takenGenEds) {
-    if (!Array.isArray(entry) || entry.length < 3) {
-      throw new TypeError(`takenGenEds entries must be [name, courseType, credits]; got ${JSON.stringify(entry)}`);
-    }
-    const [name, courseType, rawCredits] = entry;
-    const credits = Number(rawCredits);
-    if (!Number.isFinite(credits) || credits < 0) {
-      throw new TypeError(`takenGenEds credits for ${JSON.stringify(name)} must be a non-negative number; got ${JSON.stringify(rawCredits)}`);
-    }
-    for (const type of new Set([courseType].flat())) {
-      earned.set(type, (earned.get(type) ?? 0) + credits);
-    }
-  }
+  const earned = countGenEdCredits(takenGenEds);
   const earnedIn = (type) => earned.get(type) ?? 0;
   const required = new Map(requirements.map((r) => [r.type, r.credits]));
 
@@ -250,6 +264,16 @@ function typesOf(requirement) {
 }
 
 /**
+ * Whether a type names the language requirement in the planner or in DARS.
+ * @param {*} type course type
+ * @returns {boolean}
+ */
+export function isLanguageType(type) {
+  const normalized = String(type).trim().toUpperCase();
+  return normalized === 'LANG' || normalized === 'FORLANG';
+}
+
+/**
  * Separates DARS-style remaining requirements into the rows `resolveRequirements()` understands
  * and the non-CSE category rows it can't pick courses for, e.g. `{name: 'XXX', courseType:
  * ['A&H', 'SSC', 'NSC'], credits: 15}`. Without this, the resolver warns "no supported course
@@ -260,13 +284,14 @@ function typesOf(requirement) {
  * including XXX (CSE) electives and specific course codes, is left for the resolver untouched.
  *
  * @param {Array<string|object>} requirements remaining requirements
+ * @param {number} [earnedLangCredits=0] credits to deduct from DARS's full FORLANG requirement
  * @returns {{
  *   resolverRequirements: Array<string|object>,
  *   genEds: {courseType: string[], credits: number}[],
  *   warnings: string[],
  * }} gen-ed rows with a missing or non-positive credit total are dropped with a warning
  */
-export function splitGenEdRequirements(requirements) {
+export function splitGenEdRequirements(requirements, earnedLangCredits = 0) {
   const resolverRequirements = [];
   const genEds = [];
   const warnings = [];
@@ -278,12 +303,17 @@ export function splitGenEdRequirements(requirements) {
       resolverRequirements.push(requirement);
       continue;
     }
-    const credits = Number(requirement.credits);
+    let credits = Number(requirement.credits);
     if (!Number.isFinite(credits) || credits <= 0) {
       warnings.push(`XXX (${types.join('/')}): a positive credit total is needed to place a placeholder.`);
       continue;
     }
-    genEds.push({ courseType: types, credits });
+    // The DARS scraper emits the full 15-credit FORLANG requirement while it is still outstanding.
+    if (types.length === 1 && types[0] === 'FORLANG' && credits === LANGUAGE_SEQUENCE_CREDITS) {
+      credits = Math.max(0, credits - earnedLangCredits);
+      if (credits === 0) continue;
+    }
+    genEds.push({ courseType: types.map((type) => type === 'FORLANG' ? 'LANG' : type), credits });
   }
   return { resolverRequirements, genEds, warnings };
 }
@@ -299,7 +329,7 @@ function buildGenEdNeeds({ takenGenEds, remainingGenEds, requirements }) {
     const friendly = friendlyNames();
     const pooled = new Map();
     for (const row of remainingGenEds) {
-      const types = typesOf(row);
+      const types = typesOf(row).map((type) => type === 'FORLANG' ? 'LANG' : type);
       const credits = Number(row?.credits);
       if (types.length === 0 || !Number.isFinite(credits) || credits <= 0) {
         throw new TypeError(`remainingGenEds rows need courseType and positive credits; got ${JSON.stringify(row)}`);
@@ -315,6 +345,24 @@ function buildGenEdNeeds({ takenGenEds, remainingGenEds, requirements }) {
   }
   const remaining = remainingGenEdCredits(takenGenEds, requirements);
   return requirements.map((r) => ({ type: r.type, label: r.label, need: remaining.get(r.type), waitFor: r.flexOf ?? [] }));
+}
+
+/**
+ * Places the required courses of the language sequence in consecutive quarters with room.
+ * A first-quarter start requires a place in all three quarters.
+ */
+function planLanguageCredits(plan, need, start, placeholderCredits, courseCap, creditCap) {
+  const placements = [];
+  if (placeholderCredits <= 0) return placements;
+  const end = Math.min(plan.length, LANGUAGE_SEQUENCE_QUARTERS);
+  for (let index = start; index < end && need > 0; index++) {
+    const { courses, credits } = plan[index];
+    const size = Math.min(LANGUAGE_COURSE_CREDITS, placeholderCredits, need);
+    if (courses.length >= courseCap || credits + size > creditCap) break;
+    placements[index] = size;
+    need -= size;
+  }
+  return start === 0 && placements.length !== LANGUAGE_SEQUENCE_QUARTERS ? [] : placements;
 }
 
 /**
@@ -482,10 +530,11 @@ export class ScheduleCalculator {
    * types that still need credits; leaving it out gives the original CSE-only plan.
    * @param {{courseType: string|string[], credits: number}[]} [options.remainingGenEds] gen-ed credits
    * still needed, as returned in `genEds` by splitGenEdRequirements() from DARS rows. These are
-   * already net of what was taken, so nothing is subtracted; when given, it is used instead of
-   * `takenGenEds`/`requirements`. A row with several types (['A&H', 'SSC', 'NSC']) means credits
-   * from any one of them, and its placeholder's `type` is the types joined by '/'.
+   * already net of what was taken and override the calculated credit balance. A row with several
+   * types (['A&H', 'SSC', 'NSC']) accepts credits from any of them and joins its types with '/'.
    * @param {object[]} [options.requirements=genEdRequirements()] the requirements to plan for
+   * @param {number} [options.earnedLangCredits] completed language credits when known from DARS.
+   * Otherwise, use `takenGenEds` or infer progress from the remaining credits in a 15-credit sequence.
    * @param {number} [options.placeholderCredits=5] credits in a full-size placeholder
    * @returns {{quarter: string, courses: string[], credits: number}[]} `courses` and `credits` cover
    * CSE courses only. With `takenGenEds`, each quarter also has `placeholders`
@@ -521,7 +570,7 @@ export class ScheduleCalculator {
     const totalCourseCap = maxTotalCourses ?? DEFAULT_MAX_TOTAL_COURSES;
     const totalCreditCap = maxTotalCredits ?? DEFAULT_MAX_TOTAL_CREDITS;
 
-    return quarters.map((quarter) => {
+    const plan = quarters.map((quarter) => {
       const timed = includeTimes && graph.hasSectionData && /^Winter(?: 2027)?$/i.test(quarter.trim());
       const scores = ScheduleCalculator.scoreEligible(graph, done, { desired, fundamental, core });
       const { courses } = ScheduleCalculator.bestSchedule(scores, {
@@ -542,18 +591,39 @@ export class ScheduleCalculator {
         result.sections = assignSections(graph, courses);
         result.weeklySchedule = buildWeeklySchedule(result.sections);
       }
-      if (!planGenEds) return result;
+      return result;
+    });
+    if (!planGenEds) return plan;
 
-      // CSE courses come first. Room left over goes to placeholders for the type with the most
-      // credits still needed, so the types fill evenly across quarters.
+    const language = needOf.get('LANG');
+    let languagePlacements = [];
+    if (language?.need > 0) {
+      const earnedLangCredits = options.earnedLangCredits ?? (
+        takenGenEds === null ? LANGUAGE_SEQUENCE_CREDITS - language.need : countGenEdCredits(takenGenEds).get('LANG') ?? 0
+      );
+      const start = Math.max(0, Math.floor(earnedLangCredits / LANGUAGE_COURSE_CREDITS));
+      languagePlacements = planLanguageCredits(
+        plan, language.need, start, placeholderCredits, totalCourseCap, totalCreditCap);
+    }
+
+    return plan.map((result, index) => {
+      const { courses, credits: cseCredits } = result;
+      // Reserve room for the language sequence before placing the other gen-ed requirements.
       const placeholders = [];
       let creditsLeft = totalCreditCap - cseCredits;
       let slotsLeft = totalCourseCap - courses.length;
+      const languageCredits = languagePlacements[index];
+      if (languageCredits > 0) {
+        placeholders.push({ type: language.type, label: `${language.label} placeholder`, credits: languageCredits });
+        language.need -= languageCredits;
+        creditsLeft -= languageCredits;
+        slotsLeft -= 1;
+      }
       while (slotsLeft > 0) {
         let pick = null;
         for (const n of needs) {
           const size = Math.min(placeholderCredits, n.need);
-          if (n.need <= 0 || size > creditsLeft) continue;
+          if (n.type === 'LANG' || n.need <= 0 || size > creditsLeft) continue;
           // A flexible requirement waits until the types it draws from are all met.
           if (n.waitFor.some((other) => (needOf.get(other)?.need ?? 0) > 0)) continue;
           if (pick === null || n.need > pick.n.need) pick = { n, size };

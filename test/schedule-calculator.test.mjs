@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import fs from 'node:fs/promises';
 import { CourseGraph } from '../extension/scripts/course-graph.js';
-import { ScheduleCalculator, splitGenEdRequirements } from '../extension/scripts/schedule-calculator.js';
+import { ScheduleCalculator, genEdRequirements, splitGenEdRequirements } from '../extension/scripts/schedule-calculator.js';
 import { resolveRequirements } from '../extension/scripts/requirement-resolver.js';
 
 /** Catalog entry in the same shape as uw_cse_courses.json. */
@@ -168,6 +168,35 @@ test('ScheduleCalculator: planQuarters() adds placeholders for takenGenEds using
   // placeholders under the default 18-credit limit.
   const [first] = ScheduleCalculator.planQuarters(graph, [], ['Q1'], { ...goals, takenGenEds: [] });
   assert.deepStrictEqual(first.placeholders.map((p) => p.type), ['A&H', 'SSc']);
+});
+
+test('ScheduleCalculator: LANG places one placeholder per quarter starting after the earned courses', () => {
+  const graph = CourseGraph.fromCatalog([]);
+  const quarters = ['Q1', 'Q2', 'Q3', 'Q4'];
+  const requirements = genEdRequirements({ langCredits: 15 });
+  for (let earnedCourses = 0; earnedCourses <= 3; earnedCourses++) {
+    const takenGenEds = Array.from({length: earnedCourses}, (_, i) => [`LANG ${101 + i}`, 'LANG', 5]);
+    const plan = ScheduleCalculator.planQuarters(graph, [], quarters, {
+      desired: [], takenGenEds, requirements, maxTotalCourses: 1,
+    });
+    assert.deepEqual(
+      plan.map(({placeholders}) => placeholders.filter(({type}) => type === 'LANG').map(({credits}) => credits)),
+      quarters.map((_, i) => i >= earnedCourses && i < 3 ? [5] : []),
+    );
+  }
+});
+
+test('ScheduleCalculator: LANG leaves the sequence unplaced if a first-quarter start cannot continue', () => {
+  const graph = CourseGraph.fromCatalog([
+    entry('CSE 100'), entry('CSE 200', [['CSE 100']], 6), entry('CSE 300', [['CSE 200']]),
+  ]);
+  const plan = ScheduleCalculator.planQuarters(graph, [], ['Q1', 'Q2', 'Q3'], {
+    ...goals,
+    remainingGenEds: [{ courseType: 'LANG', credits: 15 }],
+    maxTotalCredits: 9,
+  });
+  assert.deepEqual(plan.map(({courses}) => courses), [['CSE 100'], ['CSE 200'], ['CSE 300']]);
+  assert.ok(plan.every(({placeholders}) => placeholders.length === 0));
 });
 
 test('ScheduleCalculator: planQuarters() adds no placeholders when every requirement is already met', () => {
