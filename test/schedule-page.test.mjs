@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
 import test from 'node:test';
 
 let plannerInstance = 0;
@@ -228,4 +229,88 @@ test('generation in flight cannot put a deleted audit back on screen', async (t)
   assert.equal(element('.schedule-results').hidden, true);
   assert.equal(element('#generate-schedule').disabled, true);
   assert.equal(element('#planner-open-dars').hidden, false);
+});
+
+test('Computer Engineering major loads uw_ce catalogs instead of uw_cse core/fundamental catalogs', async (t) => {
+  const storage = {importedDarsInfo: {major: 'Computer Engineering', importedAt: '2026-11-24T12:00:00.000Z'}};
+  const {element, setAudit} = await loadPlanner(t, undefined, storage);
+  const fetched = [];
+  globalThis.fetch = async (path) => {
+    fetched.push(path);
+    const json = await fs.readFile(`./extension/${path}`, 'utf8');
+    return {ok: true, json: async () => JSON.parse(json)};
+  };
+  setAudit([
+    ['CSE 123', 'CSE 311', 'CSE 332', 'CSE 351', 'CSE 369', 'MATH 126', 'PHYS 122'],
+    [
+      'E E 205',
+      {name: 'CSE 4XX', notes: 'https://www.cs.washington.edu/academics/undergraduate/degree-requirements/courses/#core'},
+    ],
+  ]);
+  element('#max-cs-courses').value = '1';
+  await element('#generate-schedule').listeners.click();
+  assert.deepEqual(fetched.sort(), [
+    'uw_ce_core_courses.json',
+    'uw_ce_fundamental_courses.json',
+    'uw_cse_courses.json',
+    'uw_ee_courses.json',
+  ]);
+  const {groups, warnings} = JSON.parse(decodeURIComponent(window.location.hash.slice(1)));
+  assert.deepEqual(warnings, []);
+  // E E 205 (fundamental) is prioritized over CSE 474 (CE core, which beats CS-only core like CSE 421).
+  assert.equal(groups[0].courses[0].code, 'E E 205');
+  const ceCore = JSON.parse(await fs.readFile('./extension/uw_ce_core_courses.json', 'utf8'));
+  const ceCoreCodes = new Set(ceCore.map((course) => course.code));
+  assert.ok(ceCoreCodes.has(groups[1].courses[0].code));
+});
+
+test('Computer Science major uses uw_cse catalogs and does not load uw_ce catalogs', async (t) => {
+  const storage = {importedDarsInfo: {major: 'Computer Science', importedAt: '2026-11-24T12:00:00.000Z'}};
+  const {element, setAudit} = await loadPlanner(t, undefined, storage);
+  const fetched = [];
+  globalThis.fetch = async (path) => {
+    fetched.push(path);
+    const json = await fs.readFile(`./extension/${path}`, 'utf8');
+    return {ok: true, json: async () => JSON.parse(json)};
+  };
+  setAudit([
+    ['CSE 123', 'CSE 311', 'CSE 332', 'CSE 351'],
+    [{name: 'CSE 4XX', notes: 'https://www.cs.washington.edu/academics/undergraduate/degree-requirements/courses/#core'}],
+  ]);
+  await element('#generate-schedule').listeners.click();
+  assert.deepEqual(fetched.sort(), [
+    'uw_cse_core_courses.json',
+    'uw_cse_courses.json',
+    'uw_cse_fundamental_courses.json',
+  ]);
+});
+
+test('Data Science major loads uw_csed catalogs and prioritizes DS fundamentals over core courses', async (t) => {
+  const storage = {importedDarsInfo: {major: 'Computer Science: Data Science', importedAt: '2026-11-24T12:00:00.000Z'}};
+  const {element, setAudit} = await loadPlanner(t, undefined, storage);
+  const fetched = [];
+  globalThis.fetch = async (path) => {
+    fetched.push(path);
+    const json = await fs.readFile(`./extension/${path}`, 'utf8');
+    return {ok: true, json: async () => JSON.parse(json)};
+  };
+  setAudit([
+    ['CSE 123', 'CSE 311', 'CSE 312', 'CSE 331', 'CSE 332', 'CSE 344', 'CSE 351', 'MATH 208'],
+    ['CSE 403', 'CSE 446', 'SOC 225'],
+  ]);
+  element('#max-cs-courses').value = '1';
+  await element('#generate-schedule').listeners.click();
+  assert.deepEqual(fetched.sort(), [
+    'uw_cse_core_courses.json',
+    'uw_cse_courses.json',
+    'uw_cse_fundamental_courses.json',
+    'uw_csed_courses.json',
+    'uw_csed_fundamental_courses.json',
+  ]);
+  const {groups, warnings} = JSON.parse(decodeURIComponent(window.location.hash.slice(1)));
+  assert.deepEqual(warnings, []);
+  // CSE 446 (DS fundamental + core, 103) beats SOC 225 (DS fundamental, 102) and CSE 403 (core only, 101).
+  assert.equal(groups[0].courses[0].code, 'CSE 446');
+  assert.equal(groups[1].courses[0].code, 'SOC 225');
+  assert.equal(groups[2].courses[0].code, 'CSE 403');
 });

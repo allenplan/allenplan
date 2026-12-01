@@ -118,7 +118,7 @@ const COMPLETION_EQUIVALENCES = [
 ];
 
 /** Adds every hard-coded equivalent of a completed course to the internal completed set. */
-function addEquivalentCompletions(completed) {
+export function addEquivalentCompletions(completed) {
   for (const group of COMPLETION_EQUIVALENCES) {
     if (group.some((code) => completed.has(code))) {
       group.forEach((code) => completed.add(code));
