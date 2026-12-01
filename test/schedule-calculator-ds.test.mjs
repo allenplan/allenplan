@@ -29,11 +29,10 @@ test('Data Science ScheduleCalculator: scoreEligible() scores eligible fundament
     core: new Set(),
   });
 
-  for (const code of ['CSE 421', 'CSE 442', 'CSE 444', 'CSE 446']) {
+  for (const code of ['CSE 421', 'CSE 442', 'CSE 444', 'CSE 446', 'SOC 225']) {
     assert.equal(scores.get(code), 2);
   }
   assert.equal(fundamental.has('SOC 225'), true);
-  assert.equal(scores.has('SOC 225'), false); // Variable-credit non-CSE courses are not schedulable.
 });
 
 test('Data Science ScheduleCalculator: planQuarters() prioritizes a fundamental over core courses', async () => {
