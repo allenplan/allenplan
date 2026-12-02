@@ -33,6 +33,18 @@ main:has(.schedule-results[hidden]) {
   margin-bottom: 12px;
 }
 
+#planner-audit {
+  font-size: inherit;
+}
+
+#duplicate-planner {
+  margin: 8px 0 0;
+}
+
+#duplicate-planner[hidden], #generate-hint:empty {
+  display: none;
+}
+
 #planner-open-dars:not([hidden]) {
   color: var(--uw-purple);
   display: block;

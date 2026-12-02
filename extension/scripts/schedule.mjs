@@ -156,6 +156,7 @@ export function planDarsSchedule(audit, catalog, coreCatalog = [], options = {})
         fundamental,
         core,
         computerEngineering,
+        csCore: !computerEngineering && options.major === 'Computer Science',
         maxCourses,
         maxCredits: 18,
         remainingGenEds: genEds,

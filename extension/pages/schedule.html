@@ -17,6 +17,7 @@
     <main>
       <section class="schedule-controls" aria-labelledby="planner-heading">
         <h2 id="planner-heading">Plan your next three quarters</h2>
+        <p id="planner-audit" class="hint" hidden></p>
         <form>
           <fieldset id="schedule-preferences" disabled>
             <legend>Schedule preferences</legend>
@@ -65,6 +66,7 @@
         <button id="generate-schedule" class="primary" type="button"
             aria-describedby="generate-hint" disabled>Generate schedule
           <span aria-hidden="true">&rarr;</span></button>
+        <button id="duplicate-planner" class="secondary" type="button" hidden disabled>Duplicate planner</button>
         <p id="generate-hint" class="hint action-note" role="status">Import your DARS degree audit to generate a schedule.</p>
         <a id="planner-open-dars" href="https://myplan.uw.edu/audit/#/degree" target="_blank" rel="noopener" hidden>Open DARS</a>
       </section>
@@ -79,5 +81,55 @@
       <section id="schedule-warnings" class="card" hidden></section>
     </main>
     <footer>AllenPlan <span>Made for your next chapter.</span></footer>
+
+    <template id="quarter-card-template">
+      <section class="card quarter">
+        <h3></h3>
+        <p>No courses recommended yet.</p>
+        <ul></ul>
+      </section>
+    </template>
+
+    <template id="course-row-template">
+      <li>
+        <strong></strong>
+        <small class="gen-ed-explanation"></small>
+        <small class="course-credits"></small>
+        <small class="offering"></small>
+        <small class="no-times">Meeting times not available</small>
+      </li>
+    </template>
+
+    <template id="course-section-template">
+      <li>
+        <span class="section-badge"></span>
+        <span class="section-time"></span>
+        <span class="section-sln"></span>
+      </li>
+    </template>
+
+    <template id="weekly-schedule-template">
+      <section class="card weekly-schedule-card">
+        <h3></h3>
+        <p class="hint">Assigned lecture and quiz meeting times with no overlaps.</p>
+        <div class="weekly-grid"></div>
+      </section>
+    </template>
+
+    <template id="weekly-day-template">
+      <div class="weekly-day">
+        <h4></h4>
+        <p class="weekly-empty">No scheduled classes</p>
+        <ul class="weekly-list"></ul>
+      </div>
+    </template>
+
+    <template id="weekly-meeting-template">
+      <li class="weekly-item">
+        <span class="weekly-time"></span>
+        <strong class="weekly-course"></strong>
+        <small class="weekly-meta"></small>
+      </li>
+    </template>
   </body>
 </html>

@@ -78,9 +78,9 @@ To update the extension after making changes, go to the Extensions tab, select `
 4. In the planner that opens, choose your preferences and select **Generate schedule**. CSE courses are only placed in quarters the Allen School teaching schedule offers them. Meeting times are checked for Winter 2027 only.
 5. Additional help is available by clicking the "Help" button in the top right of the extension popup.
 ### Returning user
-- From the extension window, press "Open planner" to access the previously generated schedule if your DARS data was not deleted.
-- If your DARS audit has changed, refresh the audit, and press "Reimport DARS" in the extension popup.
-- Imported DARS data can be deleted by selecting "Delete imported audit" in the extension popup.
+- Choose "Open planner" to return to the last planner you used for the saved import. If you closed all planners for it, a new one opens.
+- If your DARS audit has changed, refresh the audit, and press "Reimport DARS" in the extension popup. The updated audit opens in a new planner tab so you can compare the two.
+- Choose "Delete saved audit" to remove the extension’s saved audit. Open planner tabs keep their own copies.
 
 ## Experiencing Bugs?
 

@@ -1,9 +1,12 @@
 import {groupSchedule, isImportedDars, parseDesiredCourses, scheduleQuarters} from './schedule.mjs';
+import {createPlannerCopy, importId, plannerCopyKey, plannerTabKey} from './planner-tabs.js';
 import {generateFromAudit} from './schedule-generation.js';
 import {refreshOfferings} from './offerings.js';
 
 const generateButton = document.querySelector('#generate-schedule');
+const duplicateButton = document.querySelector('#duplicate-planner');
 const generateHint = document.querySelector('#generate-hint');
+const auditLabel = document.querySelector('#planner-audit');
 const openDarsLink = document.querySelector('#planner-open-dars');
 const preferenceFields = document.querySelector('#schedule-preferences');
 const preferencesStatus = document.querySelector('#preferences-status');
@@ -12,6 +15,8 @@ const desiredCourses = document.querySelector('#desired-courses');
 const startQuarter = document.querySelector('#start-quarter');
 const startYear = document.querySelector('#start-year');
 const PREFERENCES_KEY = 'schedulePreferences';
+const AUDIT_KEY = 'plannerAudit';
+const SCHEDULE_KEY = 'generatedSchedule';
 const WEEKDAY_NAMES = [
   ['M', 'Monday'],
   ['T', 'Tuesday'],
@@ -21,15 +26,14 @@ const WEEKDAY_NAMES = [
   ['Sa', 'Saturday'],
   ['Su', 'Sunday'],
 ];
-const WEEKDAY_ORDER = new Map(WEEKDAY_NAMES.map(([code], index) => [code, index]));
-let generating = false;
+let plannerBusy = false;
 let auditAvailable = false;
 let auditLoadFailed = false;
 let preferencesReady = false;
 let latestSave = 0;
-let auditChange = 0;
+let scheduleGenerated = false;
 
-/** Applies supported preferences, including the options in older result URLs. */
+/** Applies saved drafts and options from a generated schedule. */
 function applyPreferences(options) {
   if (['Autumn', 'Winter', 'Spring'].includes(options.startQuarter)) {
     startQuarter.value = options.startQuarter;
@@ -61,7 +65,9 @@ function readPreferences() {
 async function savePreferences() {
   const save = ++latestSave;
   try {
-    await chrome.storage.local.set({[PREFERENCES_KEY]: readPreferences()});
+    const draft = readPreferences();
+    window.sessionStorage.setItem(PREFERENCES_KEY, JSON.stringify(draft));
+    await chrome.storage.local.set({[PREFERENCES_KEY]: draft});
     if (save === latestSave) preferencesStatus.hidden = true;
   } catch {
     if (save !== latestSave) return;
@@ -70,11 +76,20 @@ async function savePreferences() {
   }
 }
 
-/** Loads the saved draft over any preferences restored from an older result URL. */
-async function restorePreferences() {
+/** Keeps this tab’s draft across reloads and seeds a new tab from the saved defaults. */
+async function restorePreferences(copiedDraft) {
   try {
-    const saved = await chrome.storage.local.get(PREFERENCES_KEY);
-    applyPreferences(saved[PREFERENCES_KEY] ?? {});
+    const draft = window.sessionStorage.getItem(PREFERENCES_KEY);
+    if (copiedDraft) {
+      applyPreferences(copiedDraft);
+      window.sessionStorage.setItem(PREFERENCES_KEY, JSON.stringify(copiedDraft));
+    } else if (draft) {
+      applyPreferences(JSON.parse(draft));
+    } else {
+      const saved = await chrome.storage.local.get(PREFERENCES_KEY);
+      applyPreferences(saved[PREFERENCES_KEY] ?? {});
+      window.sessionStorage.setItem(PREFERENCES_KEY, JSON.stringify(readPreferences()));
+    }
   } catch {
     preferencesStatus.textContent = 'Unable to load your saved preferences.';
     preferencesStatus.hidden = false;
@@ -130,123 +145,108 @@ function formatMeetingSummary(meetings) {
   }).join(', ');
 }
 
+/** Clones the root element of a schedule template. */
+function cloneTemplate(id) {
+  return document.getElementById(id).content.firstElementChild.cloneNode(true);
+}
+
 /** Renders assigned lecture and quiz section times for a course card item. */
 function createCourseSectionsList(sections) {
   const list = document.createElement('ul');
   list.className = 'course-sections';
   for (const sec of sections) {
     if (!sec || typeof sec !== 'object') continue;
-    const item = document.createElement('li');
-    if (String(sec.type ?? '').toLowerCase() === 'quiz') item.className = 'section-quiz';
-    const badge = document.createElement('span');
-    badge.className = 'section-badge';
-    badge.textContent = [formatSectionType(sec.type), sec.section].filter(Boolean).join(' ');
-    const time = document.createElement('span');
-    time.className = 'section-time';
-    time.textContent = formatMeetingSummary(sec.meetings);
-    item.append(badge, time);
+    const item = cloneTemplate('course-section-template');
+    if (String(sec.type ?? '').toLowerCase() === 'quiz') item.classList.add('section-quiz');
+    item.querySelector('.section-badge').textContent =
+        [formatSectionType(sec.type), sec.section].filter(Boolean).join(' ');
+    item.querySelector('.section-time').textContent = formatMeetingSummary(sec.meetings);
+    const sln = item.querySelector('.section-sln');
     if (sec.sln) {
-      const sln = document.createElement('span');
-      sln.className = 'section-sln';
       sln.textContent = `SLN ${sec.sln}`;
-      item.append(sln);
+    } else {
+      sln.remove();
     }
     list.append(item);
   }
   return list;
 }
 
-/** Collects and sorts all weekly meeting blocks for a quarter. */
-function collectWeeklyMeetings(courses, fallbackSchedule = []) {
-  const meetings = [];
+/** Groups a quarter's assigned meetings by day and sorts each day by time. */
+function groupMeetingsByDay(courses) {
+  const meetingsByDay = new Map();
   for (const course of courses) {
     if (!Array.isArray(course.sections)) continue;
     for (const sec of course.sections) {
       if (!Array.isArray(sec?.meetings)) continue;
       for (const meeting of sec.meetings) {
         if (!Array.isArray(meeting?.days)) continue;
+        const block = {
+          code: course.code,
+          section: sec.section,
+          type: sec.type,
+          sln: sec.sln,
+          start_time: meeting.start_time ?? '',
+          end_time: meeting.end_time ?? '',
+        };
         for (const day of meeting.days) {
-          meetings.push({
-            day,
-            code: course.code,
-            section: sec.section ?? '',
-            type: sec.type ?? '',
-            sln: sec.sln ?? '',
-            start_time: meeting.start_time ?? '',
-            end_time: meeting.end_time ?? '',
-          });
+          const dayMeetings = meetingsByDay.get(day);
+          if (dayMeetings) dayMeetings.push(block);
+          else meetingsByDay.set(day, [block]);
         }
       }
     }
   }
-  const source = meetings.length ? meetings :
-      (Array.isArray(fallbackSchedule) ? fallbackSchedule : []);
-  return [...source].sort((a, b) =>
-    (WEEKDAY_ORDER.get(a.day) ?? 99) - (WEEKDAY_ORDER.get(b.day) ?? 99) ||
-    String(a.start_time ?? '').localeCompare(String(b.start_time ?? '')) ||
-    String(a.end_time ?? '').localeCompare(String(b.end_time ?? '')) ||
-    String(a.code ?? '').localeCompare(String(b.code ?? '')));
+  for (const meetings of meetingsByDay.values()) {
+    meetings.sort((a, b) =>
+      String(a.start_time).localeCompare(String(b.start_time)) ||
+      String(a.end_time).localeCompare(String(b.end_time)) ||
+      String(a.code ?? '').localeCompare(String(b.code ?? '')));
+  }
+  return meetingsByDay;
 }
 
-/** Renders weekday schedule grids for quarters with assigned meeting times. */
+/** Renders weekly grids and returns the quarters with assigned meeting times. */
 function renderWeeklySchedules(groups) {
   const weekly = document.querySelector('#schedule-weekly');
   weekly.replaceChildren();
-  for (const group of groups) {
-    const meetings = collectWeeklyMeetings(group.courses, group.weeklySchedule);
-    if (meetings.length === 0) continue;
-    const card = document.createElement('section');
-    card.className = 'card weekly-schedule-card';
-    const heading = document.createElement('h3');
-    heading.textContent = `${group.quarter} weekly schedule`;
-    const hint = document.createElement('p');
-    hint.className = 'hint';
-    hint.textContent = 'Assigned lecture and quiz meeting times with no overlaps.';
-    const grid = document.createElement('div');
-    const hasWeekend = meetings.some((m) => m.day === 'Sa' || m.day === 'Su');
+  const timedQuarters = [];
+  for (const {quarter, courses} of groups) {
+    const meetingsByDay = groupMeetingsByDay(courses);
+    if (meetingsByDay.size === 0) continue;
+    const card = cloneTemplate('weekly-schedule-template');
+    card.querySelector('h3').textContent = `${quarter} weekly schedule`;
+    const grid = card.querySelector('.weekly-grid');
+    const hasWeekend = meetingsByDay.has('Sa') || meetingsByDay.has('Su');
     const visibleDays = hasWeekend ? WEEKDAY_NAMES : WEEKDAY_NAMES.slice(0, 5);
-    grid.className = hasWeekend ? 'weekly-grid weekly-grid-weekend' : 'weekly-grid';
+    if (hasWeekend) grid.classList.add('weekly-grid-weekend');
     for (const [dayCode, dayName] of visibleDays) {
-      const dayColumn = document.createElement('div');
-      dayColumn.className = 'weekly-day';
-      const dayHeading = document.createElement('h4');
-      dayHeading.textContent = dayName;
-      dayColumn.append(dayHeading);
-      const dayMeetings = meetings.filter((m) => m.day === dayCode);
-      if (dayMeetings.length === 0) {
-        const empty = document.createElement('p');
-        empty.className = 'weekly-empty';
-        empty.textContent = 'No scheduled classes';
-        dayColumn.append(empty);
+      const dayColumn = cloneTemplate('weekly-day-template');
+      dayColumn.querySelector('h4').textContent = dayName;
+      const dayMeetings = meetingsByDay.get(dayCode);
+      const list = dayColumn.querySelector('.weekly-list');
+      if (!dayMeetings) {
+        list.remove();
       } else {
-        const list = document.createElement('ul');
-        list.className = 'weekly-list';
+        dayColumn.querySelector('.weekly-empty').remove();
         for (const meeting of dayMeetings) {
-          const item = document.createElement('li');
-          item.className = String(meeting.type).toLowerCase() === 'quiz' ?
-              'weekly-item weekly-quiz' : 'weekly-item';
-          const time = document.createElement('span');
-          time.className = 'weekly-time';
-          time.textContent = formatTimeRange(meeting.start_time, meeting.end_time);
-          const code = document.createElement('strong');
-          code.className = 'weekly-course';
-          code.textContent = meeting.code || 'Course';
-          const meta = document.createElement('small');
-          meta.className = 'weekly-meta';
+          const item = cloneTemplate('weekly-meeting-template');
+          if (String(meeting.type).toLowerCase() === 'quiz') item.classList.add('weekly-quiz');
+          item.querySelector('.weekly-time').textContent = formatTimeRange(meeting.start_time, meeting.end_time);
+          item.querySelector('.weekly-course').textContent = meeting.code || 'Course';
           const sectionLabel = [formatSectionType(meeting.type), meeting.section].filter(Boolean).join(' ');
-          meta.textContent = [sectionLabel, meeting.sln ? `SLN ${meeting.sln}` : '']
+          item.querySelector('.weekly-meta').textContent = [sectionLabel, meeting.sln ? `SLN ${meeting.sln}` : '']
               .filter(Boolean).join(' · ');
-          item.append(time, code, meta);
           list.append(item);
         }
-        dayColumn.append(list);
       }
       grid.append(dayColumn);
     }
-    card.append(heading, hint, grid);
     weekly.append(card);
+    timedQuarters.push(quarter);
   }
-  weekly.hidden = weekly.children.length === 0;
+  weekly.hidden = timedQuarters.length === 0;
+  return timedQuarters;
 }
 
 /**
@@ -270,32 +270,42 @@ function offeringText(offering) {
   }
 }
 
-/** Restores a generated schedule from the URL, or leaves a fresh planner empty. */
-function renderSchedule(restoreOptions = false, importedAt = null) {
-  if (!window.location.hash) return;
-  document.querySelector('.schedule-results').hidden = false;
-  let groups;
-  let warnings;
-  try {
-    const data = JSON.parse(decodeURIComponent(window.location.hash.slice(1)));
-    // Continue to support schedule tabs opened before warnings were introduced.
-    groups = Array.isArray(data) ? data : data.groups;
-    warnings = Array.isArray(data) ? [] : data.warnings ?? [];
-    if (!Array.isArray(groups) || !groups.every((group) => group &&
-        typeof group.quarter === 'string' && Array.isArray(group.courses)) || !Array.isArray(warnings) ||
-        !warnings.every((warning) => typeof warning === 'string')) {
-      throw new Error('Invalid schedule');
-    }
-    if (restoreOptions && data.options) applyPreferences(data.options);
-    if (restoreOptions && (!auditAvailable || (data.auditImportedAt ?? null) !== importedAt)) {
-      clearSchedule();
-      return;
-    }
-  } catch {
-    document.querySelector('#schedule-status').textContent =
-        'Unable to load this schedule. Use the controls above to generate a new one.';
-    return;
+/** Fills a course row with its credits, requirement note, or assigned sections. */
+function createCourseRow(course, quarterHasTimes) {
+  const item = cloneTemplate('course-row-template');
+  item.querySelector('strong').textContent = [course.code, course.title].filter(Boolean).join(' — ') ||
+      'Untitled course';
+  const explanation = item.querySelector('.gen-ed-explanation');
+  if (course.isPlaceholder) {
+    item.classList.add('gen-ed-template');
+    explanation.textContent = `Gen-ed template (${course.type}). Choose a course that fulfills this requirement.`;
+  } else {
+    explanation.remove();
   }
+  const credits = item.querySelector('.course-credits');
+  if (course.credits === '') {
+    credits.remove();
+  } else {
+    credits.textContent = `${course.credits} credits`;
+  }
+  const note = item.querySelector('.offering');
+  const offering = offeringText(course.offering);
+  if (offering) {
+    note.textContent = offering;
+    if (course.offering.status === 'maybe') note.classList.add('unconfirmed');
+  } else {
+    note.remove();
+  }
+  const sections = course.isPlaceholder ? [] : course.sections;
+  const hasSections = Array.isArray(sections) && sections.length > 0;
+  if (course.isPlaceholder || hasSections || !quarterHasTimes) item.querySelector('.no-times').remove();
+  if (hasSections) item.append(createCourseSectionsList(sections));
+  return item;
+}
+
+/** Renders a generated schedule. */
+function renderSchedule({groups, warnings}) {
+  document.querySelector('.schedule-results').hidden = false;
   const container = document.querySelector('#schedule-quarters');
   const notice = document.querySelector('#schedule-warnings');
   notice.replaceChildren();
@@ -314,72 +324,79 @@ function renderSchedule(restoreOptions = false, importedAt = null) {
   const courseCount = groups.reduce((total, group) => total + group.courses.length, 0);
   const templateCount = groups.reduce((total, group) =>
     total + group.courses.filter((course) => course.isPlaceholder).length, 0);
-  const timedQuarters = groups
-      .filter((group) => collectWeeklyMeetings(group.courses, group.weeklySchedule).length > 0)
-      .map((group) => group.quarter);
+  const timedQuarters = renderWeeklySchedules(groups);
   document.querySelector('#schedule-status').textContent = courseCount ?
       `${courseCount} course${courseCount === 1 ? '' : 's'} recommended from your degree audit.${templateCount ? ` Includes ${templateCount} gen-ed template${templateCount === 1 ? '' : 's'}.` : ''}${timedQuarters.length ? ` Includes meeting times for ${timedQuarters.join(', ')}.` : ''}` :
       'No courses scheduled. Check your course limit and remaining requirements in the supported catalog.';
   container.replaceChildren();
   for (const {quarter, courses} of groups) {
-    const section = document.createElement('section');
-    section.className = 'card quarter';
-    const heading = document.createElement('h3');
-    heading.textContent = quarter;
-    section.append(heading);
+    const section = cloneTemplate('quarter-card-template');
+    section.querySelector('h3').textContent = quarter;
+    const list = section.querySelector('ul');
     if (courses.length === 0) {
-      const empty = document.createElement('p');
-      empty.textContent = 'No courses recommended yet.';
-      section.append(empty);
+      list.remove();
     } else {
+      section.querySelector('p').remove();
       const quarterHasTimes = courses.some(
           (course) => Array.isArray(course.sections) && course.sections.length > 0);
-      const list = document.createElement('ul');
       for (const course of courses) {
-        const item = document.createElement('li');
-        if (course.isPlaceholder) item.className = 'gen-ed-template';
-        const name = document.createElement('strong');
-        name.textContent = [course.code, course.title].filter(Boolean).join(' — ') ||
-            'Untitled course';
-        item.append(name);
-        if (course.isPlaceholder) {
-          const explanation = document.createElement('small');
-          explanation.textContent = `Gen-ed template (${course.type}). Choose a course that fulfills this requirement.`;
-          item.append(explanation);
-        }
-        if (course.credits !== '') {
-          const credits = document.createElement('small');
-          credits.textContent = `${course.credits} credits`;
-          item.append(credits);
-        }
-        const offering = offeringText(course.offering);
-        if (offering) {
-          const note = document.createElement('small');
-          note.className = course.offering.status === 'maybe' ? 'offering unconfirmed' : 'offering';
-          note.textContent = offering;
-          item.append(note);
-        }
-        if (!course.isPlaceholder) {
-          if (Array.isArray(course.sections) && course.sections.length) {
-            item.append(createCourseSectionsList(course.sections));
-          } else if (quarterHasTimes) {
-            const noTimes = document.createElement('small');
-            noTimes.className = 'no-times';
-            noTimes.textContent = 'Meeting times not available';
-            item.append(noTimes);
-          }
-        }
-        list.append(item);
+        list.append(createCourseRow(course, quarterHasTimes));
       }
-      section.append(list);
     }
     container.append(section);
   }
-  renderWeeklySchedules(groups);
+  scheduleGenerated = true;
 }
 
-/** Removes the schedule from the page and URL while leaving form values intact. */
+/** Discards a tab-local value, if session storage is available. */
+function discardTabValue(key) {
+  try {
+    window.sessionStorage.removeItem(key);
+  } catch {
+    // The browser can block access to session storage.
+  }
+}
+
+/** Saves the displayed schedule so it can be restored after a reload. */
+function saveSchedule(schedule) {
+  try {
+    window.sessionStorage.setItem(SCHEDULE_KEY, JSON.stringify(schedule));
+  } catch {
+    discardTabValue(SCHEDULE_KEY);
+    document.querySelector('#schedule-status').textContent += ' This result could not be saved for reload.';
+  }
+}
+
+/** Restores the result saved in this tab. */
+function restoreSchedule(importedAt) {
+  let schedule;
+  try {
+    schedule = JSON.parse(window.sessionStorage.getItem(SCHEDULE_KEY));
+    if (!schedule) return;
+    const {groups, warnings} = schedule;
+    if (!Array.isArray(groups) || !groups.every((group) => group &&
+        typeof group.quarter === 'string' && Array.isArray(group.courses)) || !Array.isArray(warnings) ||
+        !warnings.every((warning) => typeof warning === 'string')) {
+      throw new Error('Invalid schedule');
+    }
+  } catch {
+    discardTabValue(SCHEDULE_KEY);
+    document.querySelector('.schedule-results').hidden = false;
+    document.querySelector('#schedule-status').textContent =
+        'Unable to load this schedule. Use the controls above to generate a new one.';
+    return;
+  }
+  if (schedule.options) applyPreferences(schedule.options);
+  if (schedule.auditImportedAt !== importedAt) {
+    clearSchedule();
+    return;
+  }
+  renderSchedule(schedule);
+}
+
+/** Removes the schedule from the page and tab storage while leaving form values intact. */
 function clearSchedule() {
+  scheduleGenerated = false;
   document.querySelector('.schedule-results').hidden = true;
   document.querySelector('#schedule-status').textContent = '';
   document.querySelector('#schedule-quarters').replaceChildren();
@@ -389,88 +406,152 @@ function clearSchedule() {
   const notice = document.querySelector('#schedule-warnings');
   notice.hidden = true;
   notice.replaceChildren();
-  if (window.location.hash) window.history.replaceState(null, '', chrome.runtime.getURL('pages/schedule.html'));
+  discardTabValue(SCHEDULE_KEY);
 }
 
-/** Updates generation controls when the saved audit becomes available or changes. */
+/** Enables planner actions once the audit and draft are ready. */
+function updateButtons() {
+  generateButton.disabled = plannerBusy || !auditAvailable || !preferencesReady;
+  duplicateButton.hidden = !scheduleGenerated;
+  duplicateButton.disabled = generateButton.disabled || duplicateButton.hidden;
+}
+
+/** Updates the controls and guidance when the audit changes. */
 function updateAvailability() {
-  generateButton.disabled = generating || !auditAvailable || !preferencesReady;
+  updateButtons();
+  auditLabel.hidden = !auditAvailable;
   openDarsLink.hidden = auditAvailable || auditLoadFailed;
   generateHint.textContent = auditLoadFailed ?
       'Unable to load your saved audit. Reload this page to try again.' : auditAvailable ?
-      'Your imported audit is ready.' :
+      '' :
       'Import your DARS degree audit through the AllenPlan popup to generate a schedule.';
 }
 
-/** Reads the current audit without relying on an open popup. */
-async function restoreAuditAvailability() {
-  const change = auditChange;
+/** Labels the audit saved in this tab. */
+function showAuditLabel(info) {
+  const parts = ['DARS audit', info?.major];
+  if (info?.importedAt) {
+    const importedAt = new Date(info.importedAt);
+    if (!Number.isNaN(importedAt.getTime())) {
+      const timestamp = importedAt.toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'});
+      parts.push(`Imported ${timestamp}`);
+    }
+  }
+  auditLabel.textContent = parts.filter(Boolean).join(' · ');
+}
+
+/** Removes the one-time reference after the copy has finished initializing. */
+async function finishPlannerCopy(url, key) {
+  url.searchParams.delete('copy');
+  window.history.replaceState(null, '', url);
+  await chrome.storage.session.remove(key);
+}
+
+/** Restores the planner and registers its audit for the popup shortcut. */
+async function initializePlanner() {
+  const url = new URL(window.location.href);
+  const copyId = url.searchParams.get('copy');
+  const copyKey = copyId && plannerCopyKey(copyId);
   try {
-    const {importedDars, importedDarsInfo} = await chrome.storage.local.get(['importedDars', 'importedDarsInfo']);
-    if (change !== auditChange) return;
-    auditAvailable = isImportedDars(importedDars);
-    if (auditAvailable) renderSchedule(true, importedDarsInfo?.importedAt ?? null);
-    else clearSchedule();
-    updateAvailability();
+    const copy = copyKey && (await chrome.storage.session.get(copyKey))[copyKey];
+    if (copyKey && !copy) throw new Error('Planner copy unavailable');
+    const tab = await chrome.tabs.getCurrent();
+    const key = plannerTabKey(tab.id);
+    const entry = (await chrome.storage.session.get(key))[key];
+    let snapshot = copy?.snapshot ?? entry?.snapshot ?? JSON.parse(window.sessionStorage.getItem(AUDIT_KEY));
+    // A directly opened planner can start with the current saved audit.
+    if (!snapshot && !entry) snapshot = await chrome.storage.local.get(['importedDars', 'importedDarsInfo']);
+    if (!isImportedDars(snapshot?.importedDars)) {
+      discardTabValue(AUDIT_KEY);
+      clearSchedule();
+      await chrome.storage.session.set({[key]: {}});
+      if (copy) await finishPlannerCopy(url, copyKey);
+      return;
+    }
+    window.sessionStorage.setItem(AUDIT_KEY, JSON.stringify(snapshot));
+    auditAvailable = true;
+    showAuditLabel(snapshot.importedDarsInfo);
+    if (!copy) restoreSchedule(snapshot.importedDarsInfo?.importedAt ?? null);
+    await restorePreferences(copy?.draft);
+
+    if (copy) {
+      await regenerateSchedule();
+      await finishPlannerCopy(url, copyKey);
+    }
+
+    const id = importId(snapshot.importedDarsInfo);
+    const recordUse = (lastUsed) => chrome.storage.session.set({[key]: {importId: id, lastUsed}});
+    const rememberUse = () => recordUse(Date.now());
+    window.addEventListener('focus', rememberUse);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') rememberUse();
+    });
+    // Replace the one-time handoff with just the information the popup needs.
+    await recordUse(document.hasFocus() ? Date.now() : entry?.lastUsed ?? 0);
   } catch {
-    if (change !== auditChange) return;
-    auditAvailable = false;
-    auditLoadFailed = true;
-    updateAvailability();
+    auditLoadFailed = !auditAvailable;
+  } finally {
+    if (!preferencesReady) await restorePreferences();
+    if (copyKey && auditLoadFailed) {
+      generateHint.textContent = 'Unable to load this copy. Try duplicating the original planner again.';
+    }
   }
 }
 
-/** Generates in this tab and updates its URL so refreshing preserves the result. */
+/** Generates, displays, and saves a schedule for this tab. */
 async function regenerateSchedule() {
-  if (generating || !preferencesReady) return;
-  generating = true;
-  generateButton.disabled = true;
+  if (generateButton.disabled) return;
+  plannerBusy = true;
+  updateButtons();
   generateHint.textContent = 'Generating your schedule...';
   let status;
-  const change = auditChange;
   try {
-    const {importedDars, importedDarsInfo} = await chrome.storage.local.get(['importedDars', 'importedDarsInfo']);
-    if (change !== auditChange) return;
-    auditAvailable = isImportedDars(importedDars);
-    if (!auditAvailable) throw new Error('Import your DARS audit through the AllenPlan popup first.');
+    const {importedDars, importedDarsInfo} = JSON.parse(window.sessionStorage.getItem(AUDIT_KEY)) ?? {};
+    if (!isImportedDars(importedDars)) throw new Error('Reload the planner to load your degree audit.');
     const {desiredCourses: draft, ...limits} = readPreferences();
     const options = {...limits, desired: parseDesiredCourses(draft)};
     const generationOptions = importedDarsInfo?.major ?
         {...options, major: importedDarsInfo.major} : options;
     const {courses, warnings} = await generateFromAudit(importedDars, generationOptions);
-    if (change !== auditChange) return;
     const data = {groups: groupSchedule(courses, undefined, scheduleQuarters(options)), warnings, options,
       auditImportedAt: importedDarsInfo?.importedAt ?? null};
-    console.log('Generated schedule:', data);
-    window.history.replaceState(null, '', `#${encodeURIComponent(JSON.stringify(data))}`);
-    renderSchedule();
+    renderSchedule(data);
+    saveSchedule(data);
     status = 'Schedule updated.';
   } catch (error) {
     status = `Unable to generate your schedule: ${error.message || 'Please try again.'}`;
   } finally {
-    generating = false;
+    plannerBusy = false;
     updateAvailability();
-    if (change === auditChange && status) generateHint.textContent = status;
+    if (status) generateHint.textContent = status;
+  }
+}
+
+/** Opens a new planner that generates from this audit and preference draft. */
+async function duplicatePlanner() {
+  if (duplicateButton.disabled) return;
+  plannerBusy = true;
+  updateButtons();
+  try {
+    const snapshot = JSON.parse(window.sessionStorage.getItem(AUDIT_KEY));
+    await createPlannerCopy(chrome.runtime.getURL('pages/schedule.html'), snapshot, readPreferences());
+    if (auditAvailable) generateHint.textContent = 'Planner duplicated.';
+  } catch {
+    if (auditAvailable) generateHint.textContent = 'Unable to duplicate this planner. Please try again.';
+  } finally {
+    plannerBusy = false;
+    updateButtons();
   }
 }
 
 generateButton.addEventListener('click', regenerateSchedule);
+duplicateButton.addEventListener('click', duplicatePlanner);
 preferenceFields.addEventListener('input', savePreferences);
 document.querySelector('#reset-preferences').addEventListener('click', () => {
   preferenceFields.form.reset();
   return savePreferences();
 });
-chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && (Object.hasOwn(changes, 'importedDars') || Object.hasOwn(changes, 'importedDarsInfo'))) {
-    auditChange++;
-    clearSchedule();
-    auditLoadFailed = false;
-    if (Object.hasOwn(changes, 'importedDars')) auditAvailable = isImportedDars(changes.importedDars.newValue);
-    else restoreAuditAvailability();
-    updateAvailability();
-  }
-});
-restoreAuditAvailability().then(restorePreferences);
+initializePlanner();
 // Keeps the cached course offerings current (at most one request a day). This
 // runs in the background and never blocks generating a schedule.
 refreshOfferings();
