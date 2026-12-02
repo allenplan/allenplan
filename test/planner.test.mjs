@@ -5,7 +5,7 @@ import test from 'node:test';
 let plannerInstance = 0;
 const scheduleKey = 'generatedSchedule';
 const auditKey = 'plannerAudit';
-const plannerHtml = await fs.readFile(new URL('../extension/pages/schedule.html', import.meta.url), 'utf8');
+const plannerHtml = await fs.readFile(new URL('../extension/pages/planner.html', import.meta.url), 'utf8');
 const templateMarkup = new Map([...plannerHtml.matchAll(/<template id="([^"]+)">([\s\S]*?)<\/template>/g)]
     .map(([, id, markup]) => [id, markup]));
 
@@ -67,7 +67,7 @@ function savedSchedule() {
 
 /** Opens the planner with a saved audit and an optional previously generated result. */
 async function loadPlanner(t, initial, storage = {}, {
-  session = new Map(), entries = {}, tabId = 42, path = 'pages/schedule.html',
+  session = new Map(), entries = {}, tabId = 42, path = 'pages/planner.html',
 } = {}) {
   const originals = new Map(['document', 'window', 'chrome', 'fetch'].map((name) =>
     [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
@@ -134,7 +134,7 @@ async function loadPlanner(t, initial, storage = {}, {
     }]};
   };
   t.mock.method(console, 'warn', () => {});
-  await import(`../extension/scripts/schedule-page.js?test=${plannerInstance++}`);
+  await import(`../extension/scripts/planner.js?test=${plannerInstance++}`);
   await new Promise((resolve) => setImmediate(resolve));
   return {
     element, listeners, requests,
@@ -161,7 +161,7 @@ test('planner restores ungenerated preferences independently of the audit and ge
       ['#desired-courses', draft],
     ]) {
       element(selector).value = value;
-      await element('#schedule-preferences').listeners.input();
+      await element('#planner-preferences').listeners.input();
     }
     assert.equal(savedSchedule(), null);
     await setAudit(undefined);
@@ -225,14 +225,14 @@ test('a duplicate can edit its own draft and a refreshed original keeps its audi
   await t.test('original', async (t) => {
     const {element, setAudit} = await loadPlanner(t, undefined, storage, {session, entries});
     element('#desired-courses').value = 'CSE 401';
-    await element('#schedule-preferences').listeners.input();
+    await element('#planner-preferences').listeners.input();
     await element('#generate-schedule').listeners.click();
     await setAudit([[], ['CSE 421']], {id: 'second', major: 'Computer Science', importedAt: 'second'});
     assert.equal(element('.schedule-results').hidden, false);
     assert.equal(element('#planner-audit').textContent, 'DARS audit · Computer Engineering');
     assert.equal(savedSchedule().auditImportedAt, 'first');
     element('#start-year').value = '2029';
-    await element('#schedule-preferences').listeners.input();
+    await element('#planner-preferences').listeners.input();
     await setAudit(undefined);
     chrome.tabs.create = t.mock.fn(async ({url}) => {
       copyPath = url;
@@ -243,7 +243,7 @@ test('a duplicate can edit its own draft and a refreshed original keeps its audi
     await Promise.all([duplicate.listeners.click(), duplicate.listeners.click()]);
     assert.equal(chrome.tabs.create.mock.callCount(), 1);
     const url = new URL(copyPath, 'chrome-extension://test/');
-    assert.equal(url.pathname, '/pages/schedule.html');
+    assert.equal(url.pathname, '/pages/planner.html');
     const pendingCopy = entries['plannerCopy:' + url.searchParams.get('copy')];
     assert.deepEqual(pendingCopy, {
       snapshot: JSON.parse(session.get(auditKey)),
@@ -266,7 +266,7 @@ test('a duplicate can edit its own draft and a refreshed original keeps its audi
     assert.equal(window.location.search, '');
     assert.ok(!Object.keys(entries).some((key) => key.startsWith('plannerCopy:')));
     element('#desired-courses').value = '';
-    await element('#schedule-preferences').listeners.input();
+    await element('#planner-preferences').listeners.input();
     await element('#generate-schedule').listeners.click();
     assert.equal(storage.schedulePreferences.desiredCourses, '');
   });
@@ -318,18 +318,18 @@ test('a copy with an invalid preference draft can generate after the draft is co
       draft: {desiredCourses: 'CSE '},
     },
   };
-  const {element} = await loadPlanner(t, undefined, {}, {entries, path: 'pages/schedule.html?copy=pending'});
+  const {element} = await loadPlanner(t, undefined, {}, {entries, path: 'pages/planner.html?copy=pending'});
   assert.equal(element('#desired-courses').value, 'CSE ');
   assert.match(element('#generate-hint').textContent, /Invalid course/);
   assert.equal(element('.schedule-results').hidden, true);
   element('#desired-courses').value = 'CSE 401';
-  await element('#schedule-preferences').listeners.input();
+  await element('#planner-preferences').listeners.input();
   await element('#generate-schedule').listeners.click();
   assert.equal(element('.schedule-results').hidden, false);
 });
 
 test('an unavailable copy reports the problem instead of loading the latest saved audit', async (t) => {
-  const {element} = await loadPlanner(t, undefined, {}, {path: 'pages/schedule.html?copy=missing'});
+  const {element} = await loadPlanner(t, undefined, {}, {path: 'pages/planner.html?copy=missing'});
   assert.equal(element('#generate-schedule').disabled, true);
   assert.match(element('#generate-hint').textContent, /Unable to load this copy/);
   assert.equal(window.sessionStorage.getItem(auditKey), null);
@@ -341,7 +341,7 @@ test('generated results survive reload in the same tab and stay out of a fresh t
   await t.test('generate', async (t) => {
     const {element} = await loadPlanner(t, undefined, storage, {session});
     element('#desired-courses').value = 'CSE 401';
-    await element('#schedule-preferences').listeners.input();
+    await element('#planner-preferences').listeners.input();
     await element('#generate-schedule').listeners.click();
     assert.equal(savedSchedule().groups[0].courses[0].code, 'CSE 401');
     assert.equal(window.location.hash, '');
@@ -377,7 +377,7 @@ test('reset saves form defaults over an older result without regenerating', asyn
     options: {startQuarter: 'Winter', startYear: 2030, maxCourses: 1, desired: ['CSE 401']},
   }, storage);
   const previousResult = savedSchedule();
-  element('#schedule-preferences').form = {reset() {
+  element('#planner-preferences').form = {reset() {
     element('#start-quarter').value = 'Autumn';
     element('#start-year').value = '2026';
     element('#max-cs-courses').value = '3';

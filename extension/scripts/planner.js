@@ -1,5 +1,5 @@
 import {groupSchedule, isImportedDars, parseDesiredCourses, scheduleQuarters} from './schedule.mjs';
-import {createPlannerCopy, importId, plannerCopyKey, plannerTabKey} from './planner-tabs.js';
+import {PLANNER_PATH, createPlannerCopy, importId, plannerCopyKey, plannerTabKey} from './planner-tabs.js';
 import {generateFromAudit} from './schedule-generation.js';
 import {refreshOfferings} from './offerings.js';
 
@@ -8,7 +8,7 @@ const duplicateButton = document.querySelector('#duplicate-planner');
 const generateHint = document.querySelector('#generate-hint');
 const auditLabel = document.querySelector('#planner-audit');
 const openDarsLink = document.querySelector('#planner-open-dars');
-const preferenceFields = document.querySelector('#schedule-preferences');
+const preferenceFields = document.querySelector('#planner-preferences');
 const preferencesStatus = document.querySelector('#preferences-status');
 const courseLimit = document.querySelector('#max-cs-courses');
 const desiredCourses = document.querySelector('#desired-courses');
@@ -534,7 +534,7 @@ async function duplicatePlanner() {
   updateButtons();
   try {
     const snapshot = JSON.parse(window.sessionStorage.getItem(AUDIT_KEY));
-    await createPlannerCopy(chrome.runtime.getURL('pages/schedule.html'), snapshot, readPreferences());
+    await createPlannerCopy(chrome.runtime.getURL(PLANNER_PATH), snapshot, readPreferences());
     if (auditAvailable) generateHint.textContent = 'Planner duplicated.';
   } catch {
     if (auditAvailable) generateHint.textContent = 'Unable to duplicate this planner. Please try again.';

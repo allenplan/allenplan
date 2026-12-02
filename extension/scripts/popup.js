@@ -1,8 +1,8 @@
 import {DARS_ROOT, getDarsMajor, importDarsFromTab, isDarsTab} from './dars-import.js';
 import {isImportedDars} from './schedule.mjs';
-import {createPlanner, importId, openSavedPlanner, plannerTabKey} from './planner-tabs.js';
+import {PLANNER_PATH, createPlanner, importId, openSavedPlanner, plannerTabKey} from './planner-tabs.js';
 
-const PLANNER_URL = chrome.runtime.getURL('pages/schedule.html');
+const PLANNER_URL = chrome.runtime.getURL(PLANNER_PATH);
 const HELP_URL = chrome.runtime.getURL('pages/help.html');
 const SAVED_AUDIT_KEYS = ['importedDars', 'importedDarsInfo'];
 

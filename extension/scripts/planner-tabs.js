@@ -1,3 +1,5 @@
+export const PLANNER_PATH = 'pages/planner.html';
+
 /** The entry exists for the lifetime of the browser tab. */
 export function plannerTabKey(tabId) {
   return 'plannerTab:' + tabId;

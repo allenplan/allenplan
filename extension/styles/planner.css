@@ -62,18 +62,18 @@ main:has(.schedule-results[hidden]) {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
-.schedule-controls {
+.planner-controls {
   font-size: 13px;
   min-width: 0;
 }
 
-.schedule-controls fieldset {
+.planner-controls fieldset {
   margin-bottom: 12px;
   min-width: 0;
   padding: 12px;
 }
 
-.schedule-controls .preference {
+.planner-controls .preference {
   padding: 8px 0;
 }
 
@@ -241,7 +241,7 @@ main:has(.schedule-results[hidden]) {
     grid-template-columns: 1fr;
   }
 
-  .schedule-controls {
+  .planner-controls {
     max-width: 420px;
     width: 100%;
   }

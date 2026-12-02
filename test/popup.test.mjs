@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 const darsUrl = 'https://myplan.uw.edu/audit/#/degree';
-const plannerUrl = 'chrome-extension://test/pages/schedule.html';
+const plannerUrl = 'chrome-extension://test/pages/planner.html';
 const otherUrl = 'https://example.org/';
 const existingAudit = [['CSE 100'], ['CSE 200']];
 const newAudit = [[{name: 'CSE 101'}], [{name: 'CSE 201'}]];
