@@ -3,6 +3,7 @@ import {plannerTabKey, importId} from './planner-tabs.js';
 import {generateFromAudit} from './schedule-generation.js';
 
 const generateButton = document.querySelector('#generate-schedule');
+const duplicateButton = document.querySelector('#duplicate-planner');
 const generateHint = document.querySelector('#generate-hint');
 const openDarsLink = document.querySelector('#planner-open-dars');
 const preferenceFields = document.querySelector('#schedule-preferences');
@@ -24,7 +25,7 @@ const WEEKDAY_NAMES = [
   ['Su', 'Sunday'],
 ];
 const WEEKDAY_ORDER = new Map(WEEKDAY_NAMES.map(([code], index) => [code, index]));
-let generating = false;
+let plannerBusy = false;
 let auditAvailable = false;
 let auditLoadFailed = false;
 let preferencesReady = false;
@@ -398,9 +399,15 @@ function clearSchedule() {
   discardTabValue(SCHEDULE_KEY);
 }
 
-/** Updates generation controls when the saved audit becomes available or changes. */
+/** Enables planner actions once the audit and draft are ready. */
+function updateButtons() {
+  generateButton.disabled = plannerBusy || !auditAvailable || !preferencesReady;
+  duplicateButton.disabled = generateButton.disabled;
+}
+
+/** Updates the controls and guidance when the audit changes. */
 function updateAvailability() {
-  generateButton.disabled = generating || !auditAvailable || !preferencesReady;
+  updateButtons();
   openDarsLink.hidden = auditAvailable || auditLoadFailed;
   generateHint.textContent = auditLoadFailed ?
       'Unable to load your saved audit. Reload this page to try again.' : auditAvailable ?
@@ -452,9 +459,9 @@ async function loadPlannerAudit() {
 
 /** Generates, displays, and saves a schedule for this tab. */
 async function regenerateSchedule() {
-  if (generating || !auditAvailable || !preferencesReady) return;
-  generating = true;
-  generateButton.disabled = true;
+  if (generateButton.disabled) return;
+  plannerBusy = true;
+  updateButtons();
   generateHint.textContent = 'Generating your schedule...';
   let status;
   const change = auditChange;
@@ -475,13 +482,32 @@ async function regenerateSchedule() {
   } catch (error) {
     status = `Unable to generate your schedule: ${error.message || 'Please try again.'}`;
   } finally {
-    generating = false;
+    plannerBusy = false;
     updateAvailability();
     if (change === auditChange && status) generateHint.textContent = status;
   }
 }
 
+/** Uses the browser's Duplicate Tab action to copy this planner's session. */
+async function duplicatePlanner() {
+  if (duplicateButton.disabled) return;
+  plannerBusy = true;
+  updateButtons();
+  try {
+    const tab = await chrome.tabs.getCurrent();
+    if (!auditAvailable) return;
+    await chrome.tabs.duplicate(tab.id);
+    if (auditAvailable) generateHint.textContent = 'Planner duplicated.';
+  } catch {
+    if (auditAvailable) generateHint.textContent = 'Unable to duplicate this planner. Please try again.';
+  } finally {
+    plannerBusy = false;
+    updateButtons();
+  }
+}
+
 generateButton.addEventListener('click', regenerateSchedule);
+duplicateButton.addEventListener('click', duplicatePlanner);
 preferenceFields.addEventListener('input', savePreferences);
 document.querySelector('#reset-preferences').addEventListener('click', () => {
   preferenceFields.form.reset();

@@ -153,6 +153,7 @@ test('a slow-opening planner gets its own import after another audit has been sa
 
 test('a duplicate can edit its own draft and a refreshed original keeps its audit, draft and result', async (t) => {
   const session = new Map();
+  let duplicateSession;
   const storage = {importedDarsInfo: {id: 'first', importedAt: 'first'}};
   await t.test('original', async (t) => {
     const {element, setAudit} = await loadPlanner(t, undefined, storage, {session});
@@ -162,11 +163,21 @@ test('a duplicate can edit its own draft and a refreshed original keeps its audi
     await setAudit([[], ['CSE 421']], {id: 'second', importedAt: 'second'});
     assert.equal(element('.schedule-results').hidden, false);
     assert.equal(savedSchedule().auditImportedAt, 'first');
+    element('#desired-courses').value = 'CSE 401, CSE ';
+    await element('#schedule-preferences').listeners.input();
+    chrome.tabs.duplicate = t.mock.fn(async (id) => {
+      assert.equal(id, 42);
+      duplicateSession = new Map(session);
+    });
+    const duplicate = element('#duplicate-planner');
+    await Promise.all([duplicate.listeners.click(), duplicate.listeners.click()]);
+    assert.equal(chrome.tabs.duplicate.mock.callCount(), 1);
   });
   await t.test('browser supplies a copy of the tab session', async (t) => {
-    const {element} = await loadPlanner(t, undefined, storage, {session: new Map(session), tabId: 43});
-    assert.equal(element('#desired-courses').value, 'CSE 401');
+    const {element} = await loadPlanner(t, undefined, storage, {session: duplicateSession, tabId: 43});
+    assert.equal(element('#desired-courses').value, 'CSE 401, CSE ');
     assert.equal(savedSchedule().auditImportedAt, 'first');
+    assert.deepEqual(savedSchedule().options.desired, ['CSE 401']);
     element('#desired-courses').value = '';
     await element('#schedule-preferences').listeners.input();
     await element('#generate-schedule').listeners.click();
@@ -174,7 +185,7 @@ test('a duplicate can edit its own draft and a refreshed original keeps its audi
   });
   await t.test('reload original', async (t) => {
     const {element} = await loadPlanner(t, undefined, storage, {session});
-    assert.equal(element('#desired-courses').value, 'CSE 401');
+    assert.equal(element('#desired-courses').value, 'CSE 401, CSE ');
     assert.equal(savedSchedule().auditImportedAt, 'first');
     assert.equal(JSON.parse(window.sessionStorage.getItem(auditKey)).importedDarsInfo.id, 'first');
   });
@@ -185,6 +196,23 @@ test('a duplicate can edit its own draft and a refreshed original keeps its audi
     assert.equal(savedSchedule(), null);
     assert.equal(window.sessionStorage.getItem(auditKey), null);
   });
+});
+
+test('an ungenerated planner can retry duplication and a deleted audit cannot be duplicated', async (t) => {
+  const {element, setAudit} = await loadPlanner(t);
+  const duplicate = element('#duplicate-planner');
+  chrome.tabs.duplicate = t.mock.fn(async () => { throw new Error('Tab unavailable'); });
+  await duplicate.listeners.click();
+  assert.match(element('#generate-hint').textContent, /Unable to duplicate/);
+  assert.equal(duplicate.disabled, false);
+  chrome.tabs.duplicate.mock.mockImplementation(async () => {});
+  await duplicate.listeners.click();
+  assert.equal(savedSchedule(), null);
+  assert.match(element('#generate-hint').textContent, /Planner duplicated/);
+  await setAudit(null);
+  assert.equal(duplicate.disabled, true);
+  await duplicate.listeners.click();
+  assert.equal(chrome.tabs.duplicate.mock.callCount(), 2);
 });
 
 test('generated results survive reload in the same tab and stay out of a fresh tab', async (t) => {
