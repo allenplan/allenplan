@@ -4,6 +4,7 @@ import {createPlanner, importId, openSavedPlanner, plannerTabKey} from './planne
 
 const PLANNER_URL = chrome.runtime.getURL('pages/schedule.html');
 const HELP_URL = chrome.runtime.getURL('pages/help.html');
+const SAVED_AUDIT_KEYS = ['importedDars', 'importedDarsInfo'];
 
 const actions = document.querySelector('#popup-actions');
 const importButton = document.querySelector('#import-dars');
@@ -58,7 +59,7 @@ async function refreshActions() {
     const onDars = isDarsTab(tab);
     const onPlanner = isPlannerUrl(nextUrl);
     helpLink.hidden = nextUrl.split(/[?#]/, 1)[0] === HELP_URL;
-    const saved = await chrome.storage.local.get(['importedDars', 'importedDarsInfo']);
+    const saved = await chrome.storage.local.get(SAVED_AUDIT_KEYS);
     let onSavedPlanner = onPlanner;
     if (onPlanner) {
       const key = plannerTabKey(tab.id);
@@ -115,27 +116,27 @@ function bindAction(button, failureMessage, action) {
 
 bindAction(importButton, 'Unable to import your degree audit.', async () => {
   const {audit, major} = await importDarsFromTab(checkedMajor);
-  const {auditDeletionId} = await chrome.storage.local.get('auditDeletionId');
   const saved = {
     importedDars: audit,
     importedDarsInfo: {id: crypto.randomUUID(), major, importedAt: new Date().toISOString()},
   };
   await chrome.storage.local.set(saved);
   try {
-    await createPlanner(PLANNER_URL, {...saved, auditDeletionId: auditDeletionId ?? null});
+    await createPlanner(PLANNER_URL, saved);
   } catch {
     status.textContent = 'Audit saved. Try opening the planner again.';
   }
 });
 bindAction(plannerButton, 'Unable to open the planner.', async () => {
-  const saved = await chrome.storage.local.get(['importedDars', 'importedDarsInfo', 'auditDeletionId']);
+  const saved = await chrome.storage.local.get(SAVED_AUDIT_KEYS);
   if (!isImportedDars(saved.importedDars)) throw new Error('Import a DARS audit first.');
   await openSavedPlanner(PLANNER_URL, saved);
 });
 bindAction(darsButton, 'Unable to open DARS.', () => chrome.tabs.create({url: DARS_ROOT + '#/degree'}));
-bindAction(deleteButton, 'Unable to delete your degree audit.', async () => {
-  await chrome.storage.local.set({importedDars: null, importedDarsInfo: null, auditDeletionId: crypto.randomUUID()});
-  status.textContent = 'Imported audit deleted.';
+bindAction(deleteButton, 'Unable to delete the saved audit.', async () => {
+  // Remove the obsolete deletion marker along with the saved audit.
+  await chrome.storage.local.remove([...SAVED_AUDIT_KEYS, 'auditDeletionId']);
+  status.textContent = 'Saved audit deleted.';
 });
 
 chrome.storage.onChanged.addListener((changes, area) => {

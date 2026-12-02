@@ -31,7 +31,6 @@ let auditAvailable = false;
 let auditLoadFailed = false;
 let preferencesReady = false;
 let latestSave = 0;
-let auditChange = 0;
 let scheduleGenerated = false;
 
 /** Applies saved drafts and options from a generated schedule. */
@@ -419,7 +418,6 @@ async function finishPlannerCopy(url, key) {
 
 /** Restores the planner and registers its audit for the popup shortcut. */
 async function initializePlanner() {
-  const change = auditChange;
   const url = new URL(window.location.href);
   const copyId = url.searchParams.get('copy');
   const copyKey = copyId && plannerCopyKey(copyId);
@@ -430,14 +428,9 @@ async function initializePlanner() {
     const key = plannerTabKey(tab.id);
     const entry = (await chrome.storage.session.get(key))[key];
     let snapshot = copy?.snapshot ?? entry?.snapshot ?? JSON.parse(window.sessionStorage.getItem(AUDIT_KEY));
-    const saved = await chrome.storage.local.get(snapshot || entry ? 'auditDeletionId' :
-        ['importedDars', 'importedDarsInfo', 'auditDeletionId']);
-    if (change !== auditChange) return;
     // A directly opened planner can start with the current saved audit.
-    if (!snapshot && !entry) snapshot = saved;
-    // A suspended tab may have missed a deletion followed by another import.
-    const deleted = (snapshot?.auditDeletionId ?? null) !== (saved.auditDeletionId ?? null);
-    if (deleted || !isImportedDars(snapshot?.importedDars)) {
+    if (!snapshot && !entry) snapshot = await chrome.storage.local.get(['importedDars', 'importedDarsInfo']);
+    if (!isImportedDars(snapshot?.importedDars)) {
       discardTabValue(AUDIT_KEY);
       clearSchedule();
       await chrome.storage.session.set({[key]: {}});
@@ -449,12 +442,10 @@ async function initializePlanner() {
     showAuditLabel(snapshot.importedDarsInfo);
     if (!copy) restoreSchedule(snapshot.importedDarsInfo?.importedAt ?? null);
     await restorePreferences(copy?.draft);
-    if (change !== auditChange) return;
 
     if (copy) {
       await regenerateSchedule();
       await finishPlannerCopy(url, copyKey);
-      if (change !== auditChange) return;
     }
 
     const id = importId(snapshot.importedDarsInfo);
@@ -467,7 +458,6 @@ async function initializePlanner() {
     // Replace the one-time handoff with just the information the popup needs.
     await recordUse(document.hasFocus() ? Date.now() : entry?.lastUsed ?? 0);
   } catch {
-    if (change !== auditChange) return;
     auditLoadFailed = !auditAvailable;
   } finally {
     if (!preferencesReady) await restorePreferences();
@@ -484,7 +474,6 @@ async function regenerateSchedule() {
   updateButtons();
   generateHint.textContent = 'Generating your schedule...';
   let status;
-  const change = auditChange;
   try {
     const {importedDars, importedDarsInfo} = JSON.parse(window.sessionStorage.getItem(AUDIT_KEY)) ?? {};
     if (!isImportedDars(importedDars)) throw new Error('Reload the planner to load your degree audit.');
@@ -493,7 +482,6 @@ async function regenerateSchedule() {
     const generationOptions = importedDarsInfo?.major ?
         {...options, major: importedDarsInfo.major} : options;
     const {courses, warnings} = await generateFromAudit(importedDars, generationOptions);
-    if (change !== auditChange) return;
     const data = {groups: groupSchedule(courses, undefined, scheduleQuarters(options)), warnings, options,
       auditImportedAt: importedDarsInfo?.importedAt ?? null};
     renderSchedule(data);
@@ -504,7 +492,7 @@ async function regenerateSchedule() {
   } finally {
     plannerBusy = false;
     updateAvailability();
-    if (change === auditChange && status) generateHint.textContent = status;
+    if (status) generateHint.textContent = status;
   }
 }
 
@@ -531,16 +519,5 @@ preferenceFields.addEventListener('input', savePreferences);
 document.querySelector('#reset-preferences').addEventListener('click', () => {
   preferenceFields.form.reset();
   return savePreferences();
-});
-chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && Object.hasOwn(changes, 'importedDars') &&
-      !isImportedDars(changes.importedDars.newValue)) {
-    ++auditChange;
-    auditAvailable = false;
-    auditLoadFailed = false;
-    discardTabValue(AUDIT_KEY);
-    clearSchedule();
-    updateAvailability();
-  }
 });
 initializePlanner();

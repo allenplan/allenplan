@@ -80,7 +80,7 @@ To update the extension after making changes, go to the Extensions tab, select `
 ### Returning user
 - Choose "Open planner" to return to the last planner you used for the saved import. If you closed all planners for it, a new one opens.
 - If your DARS audit has changed, refresh the audit, and press "Reimport DARS" in the extension popup. The updated audit opens in a new planner tab so you can compare the two.
-- Imported DARS data can be deleted by selecting "Delete imported audit" in the extension popup.
+- Choose "Delete saved audit" to remove the extension’s saved audit. Open planner tabs keep their own copies.
 
 ## Experiencing Bugs?
 

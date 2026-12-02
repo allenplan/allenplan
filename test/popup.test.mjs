@@ -44,6 +44,18 @@ async function loadPopup(t, audit, url, {major = 'Computer Science', info} = {})
           info = value.importedDarsInfo;
           onStorageChange({importedDars: {newValue: audit}}, 'local');
         },
+        remove: async (keys) => {
+          const changes = {};
+          if (keys.includes('importedDars')) {
+            changes.importedDars = {oldValue: audit};
+            audit = undefined;
+          }
+          if (keys.includes('importedDarsInfo')) {
+            changes.importedDarsInfo = {oldValue: info};
+            info = undefined;
+          }
+          onStorageChange(changes, 'local');
+        },
       },
       session: {
         get: async () => entries,
@@ -236,21 +248,26 @@ test('a failed handoff removes the temporary tab and keeps the saved audit avail
   assert.ok(ui.visible().includes('open-planner'));
 });
 
-test('deletion permits retry on failure and updates the popup on success', async (t) => {
-  const ui = await loadPopup(t, existingAudit, plannerUrl);
-  const set = chrome.storage.local.set;
-  chrome.storage.local.set = async () => { throw new Error('Storage unavailable'); };
+test('deletion permits retry and removes only audit data from local storage', async (t) => {
+  const ui = await loadPopup(t, existingAudit, plannerUrl, {info: {id: 'saved'}});
+  const {remove} = chrome.storage.local;
+  const removeAudit = t.mock.method(chrome.storage.local, 'remove', async () => {
+    throw new Error('Storage unavailable');
+  });
+  const tabEntry = {importId: 'saved', lastUsed: 100};
+  ui.entries['plannerTab:42'] = {...tabEntry};
   await ui.element('delete-imported-data').click();
   assert.match(ui.element('popup-status').textContent, /Unable to delete/);
   assert.ok(ui.visible().includes('delete-imported-data'));
-  chrome.storage.local.set = set;
+  removeAudit.mock.mockImplementation(remove);
   await ui.element('delete-imported-data').click();
-  assert.equal(ui.writes[0].importedDars, null);
-  assert.equal(ui.writes[0].importedDarsInfo, null);
-  assert.ok(ui.writes[0].auditDeletionId);
+  assert.deepEqual(removeAudit.mock.calls[1].arguments, [['importedDars', 'importedDarsInfo', 'auditDeletionId']]);
+  assert.deepEqual(await chrome.storage.local.get(), {importedDars: undefined, importedDarsInfo: undefined});
+  assert.deepEqual(ui.writes, []);
+  assert.deepEqual(ui.entries['plannerTab:42'], tabEntry);
   assert.equal(ui.element('saved-audit').hidden, true);
   assert.deepEqual(ui.visible(), ['open-dars']);
-  assert.match(ui.element('popup-status').textContent, /audit deleted/);
+  assert.equal(ui.element('popup-status').textContent, 'Saved audit deleted.');
 });
 
 test('an ineligible audit blocks only import and the heading updates on the same page', async (t) => {
