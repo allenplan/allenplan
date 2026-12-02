@@ -15,6 +15,8 @@ To run the automated test suite,
 [install Node.js](https://docs.npmjs.com/downloading-and-installing-node-js-and-npm)
 and run `node --test` from this folder.
 
+To run a single test file, run `node --test path/to/test/file`.
+
 ## Writing tests
 To write a unit test for code in a module `extension/module.mjs`, create a corresponding test file, `test/module.test.mjs` if it does not already exist. Import the node testing modules and the extension module that you would like to test. Create a new call to test for each test case and a new call to assert for each assertion you’d like to make.
 
