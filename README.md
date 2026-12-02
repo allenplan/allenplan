@@ -15,6 +15,32 @@ To run the automated test suite,
 [install Node.js](https://docs.npmjs.com/downloading-and-installing-node-js-and-npm)
 and run `node --test` from this folder.
 
+## Writing tests
+To write a unit test for code in a module `extension/module.mjs`, create a corresponding test file, `test/module.test.mjs` if it does not already exist. Import the node testing modules and the extension module that you would like to test. Create a new call to test for each test case and a new call to assert for each assertion you’d like to make.
+
+The following is an example of a module and a test module.
+
+```JS
+// extension/counter.mjs
+
+export function nextCount(count) {
+  return count + 1;
+}
+```
+
+```JS
+/// test/counter.test.mjs
+
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { nextCount } from '../extension/counter.mjs';
+
+test('increments the count', () => {
+  assert.equal(nextCount(0), 1);
+  assert.equal(nextCount(nextCount(0)), 2);
+});
+```
+
 ## Installation
 As a Manifest V3 extension, it is possible to run AllenPlan in several browsers.
 Only Chrome is officially supported; Firefox and Safari may work, but may
