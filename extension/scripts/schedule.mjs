@@ -148,15 +148,24 @@ export function planDarsSchedule(audit, catalog, coreCatalog = [], options = {})
         remainingGenEds: genEds,
         earnedLangCredits,
       });
-  const courses = plan.flatMap(({quarter, courses, placeholders = []}) => [
-    ...courses.map((code) => ({
-      quarter, code, title: entries.get(code)?.title ?? '',
-      credits: graph.getCourse(code).credits,
-    })),
-    ...placeholders.map(({type, label, credits}) => ({
-      quarter, code: '', title: label, credits, type, isPlaceholder: true,
-    })),
-  ]);
+  const courses = plan.flatMap(({quarter, courses, placeholders = [], sections}) => {
+    const sectionsByCode = new Map((sections ?? []).map((entry) => [entry.code, entry]));
+    return [
+      ...courses.map((code) => {
+        const assignedSections = formatAssignedSections(sectionsByCode.get(code));
+        return {
+          quarter,
+          code,
+          title: entries.get(code)?.title ?? '',
+          credits: graph.getCourse(code).credits,
+          ...(assignedSections.length ? {sections: assignedSections} : {}),
+        };
+      }),
+      ...placeholders.map(({type, label, credits}) => ({
+        quarter, code: '', title: label, credits, type, isPlaceholder: true,
+      })),
+    ];
+  });
   const remaining = new Map();
   for (const row of genEds) {
     const type = row.courseType.join('/');
@@ -178,9 +187,38 @@ export function planDarsSchedule(audit, catalog, coreCatalog = [], options = {})
 }
 
 /**
+ * Normalizes section meeting times for storage and display.
+ * @param {!Array<!Object>} sections Raw section objects.
+ * @return {!Array<!Object>} Normalized sections with days and time strings.
+ */
+function normalizeSections(sections) {
+  return sections.filter(Boolean).map(({section, type, sln, meetings = []}) => ({
+    section: String(section ?? '').trim(),
+    type: String(type ?? '').trim(),
+    ...(sln ? {sln: String(sln).trim()} : {}),
+    meetings: Array.isArray(meetings) ? meetings.filter(Boolean).map(
+        ({days = [], start_time: startTime = '', end_time: endTime = ''}) => ({
+          days: Array.isArray(days) ? days.map((day) => String(day).trim()).filter(Boolean) : [],
+          start_time: String(startTime ?? '').trim(),
+          end_time: String(endTime ?? '').trim(),
+        })) : [],
+  }));
+}
+
+/**
+ * Extracts display-ready lecture and quiz section times from a planned assignment.
+ * @param {?{lecture?: !Object, quiz?: ?Object}} assigned Section assignment for one course.
+ * @return {!Array<!Object>} Normalized section entries with meeting times.
+ */
+function formatAssignedSections(assigned) {
+  if (!assigned) return [];
+  return normalizeSections([assigned.lecture, assigned.quiz].filter(Boolean));
+}
+
+/**
  * Temporary mapping; replace or pass an adapter when the class API is defined.
  * @param {!Object} course A class instance; no serialization is required.
- * @return {!Object} Display fields: quarter, code, title, and credits.
+ * @return {!Object} Display fields: quarter, code, title, credits, and optional sections.
  */
 export function adaptCourse(course) {
   return {
@@ -189,6 +227,7 @@ export function adaptCourse(course) {
     title: course.title ?? course.name,
     credits: course.credits,
     ...(course.isPlaceholder ? {isPlaceholder: true, type: course.type} : {}),
+    ...(Array.isArray(course.sections) && course.sections.length ? {sections: course.sections} : {}),
   };
 }
 
@@ -208,6 +247,7 @@ export function groupSchedule(classes, adapter = adaptCourse, quarters = QUARTER
     const quarter = String(display.quarter ?? '').trim().toLowerCase();
     const group = groups.find((entry) =>
       entry.quarter.toLowerCase() === quarter) ?? unassigned;
+    const sections = Array.isArray(display.sections) ? normalizeSections(display.sections) : [];
     group.courses.push({
       code: String(display.code ?? '').trim(),
       title: String(display.title ?? '').trim(),
@@ -215,6 +255,7 @@ export function groupSchedule(classes, adapter = adaptCourse, quarters = QUARTER
       ...(display.isPlaceholder ? {
         isPlaceholder: true, type: String(display.type ?? '').trim(),
       } : {}),
+      ...(sections.length ? {sections} : {}),
     });
   }
   return unassigned.courses.length ? [...groups, unassigned] : groups;

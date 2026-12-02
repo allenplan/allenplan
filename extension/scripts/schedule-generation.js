@@ -1,4 +1,12 @@
 import {isCeMajor, isDsMajor, planDarsSchedule} from './schedule.mjs';
+import winter2027Catalog from '../uw_cse_courses_winter_2027.json' with {type: 'json'};
+
+const WINTER_2027_SECTIONS = new Map(
+    winter2027Catalog.map((entry) => [entry.code, {
+      sections: entry.sections,
+      quiz_sections: entry.quiz_sections,
+    }]),
+);
 
 const CATALOG_FILES = {
   ce: {
@@ -44,7 +52,11 @@ export async function generateFromAudit(audit, options = {}) {
     loadCatalog(family.core),
     Promise.all(family.fundamental.map(loadCatalog)),
   ]);
-  return planDarsSchedule(audit, catalogs.flat(), coreCatalog, {
+  const mergedCatalog = catalogs.flat().map((entry) => {
+    const timing = WINTER_2027_SECTIONS.get(entry.code);
+    return timing ? {...entry, ...timing} : entry;
+  });
+  return planDarsSchedule(audit, mergedCatalog, coreCatalog, {
     ...options,
     fundamentalCatalog: fundamentalCatalogs.flat(),
     computerEngineering,
