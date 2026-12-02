@@ -327,6 +327,12 @@ test('Data Science major loads uw_csed catalogs and prioritizes DS fundamentals 
 });
 
 test('opening the planner refreshes course offerings in the background', async (t) => {
+  // Every planner in this file shares one offerings.js, which joins a refresh already in flight
+  // instead of starting another. Let any refresh left over from an earlier test finish first.
+  // With chrome.* torn down by that test, this call fails before it can make a request.
+  t.mock.method(console, 'warn', () => {});
+  const {refreshOfferings} = await import('../extension/scripts/offerings.js');
+  await refreshOfferings();
   const {requests} = await loadPlanner(t);
   assert.deepEqual(requests.filter((url) => url.startsWith('https://')),
       ['https://allenplan-offerings.baden-schroeder.workers.dev/v1/offerings.json']);
