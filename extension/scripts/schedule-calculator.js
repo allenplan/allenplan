@@ -47,24 +47,6 @@ function buildWeeklySchedule(sections) {
 const csCoreCourses = csCoreCatalog.filter(({code}) => code !== 'CSE 331');
 const csCapstones = ['CSE 428', 'CSE 460', 'CSE 475', 'CSE 481', 'CSE 482'];
 
-let savedMajor;
-if (globalThis.location?.protocol === 'chrome-extension:' &&
-    globalThis.location.pathname === '/pages/schedule.html') {
-  const key = 'importedDarsInfo';
-  let changed = false;
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && Object.hasOwn(changes, key)) {
-      changed = true;
-      savedMajor = changes[key].newValue?.major;
-    }
-  });
-  try {
-    const saved = await chrome.storage.local.get(key);
-    if (!changed) savedMajor = saved[key]?.major;
-  } catch {
-  }
-}
-
 /** Count distinct courses in the narrowest slots first and sum their credits. */
 function csCoreBalance(codes, graph) {
   let upper = 0;
@@ -544,9 +526,7 @@ export class ScheduleCalculator {
    * (`{type, label, credits}[]`), `totalCredits` and `totalCourses`, which include the placeholders.
    */
   static planQuarters(graph, completed, quarters, options) {
-    const csCore = options.csCore ?? (options.remainingGenEds != null &&
-        !options.computerEngineering && savedMajor === 'Computer Science');
-    if (csCore) return planCsCore(graph, completed, quarters, options);
+    if (options.csCore) return planCsCore(graph, completed, quarters, options);
     const {
       desired,
       fundamental = new Set(),

@@ -4,6 +4,7 @@ import test from 'node:test';
 
 let plannerInstance = 0;
 const scheduleKey = 'generatedSchedule';
+const auditKey = 'plannerAudit';
 
 function savedSchedule() {
   return JSON.parse(window.sessionStorage.getItem(scheduleKey));
@@ -66,9 +67,13 @@ async function loadPlanner(t, initial, storage = {}, {session = new Map()} = {})
   await new Promise((resolve) => setImmediate(resolve));
   return {
     element,
-    setAudit(value) {
+    setAudit(value, info = storage.importedDarsInfo) {
       audit = value;
-      onStorageChange({importedDars: {newValue: value}}, 'local');
+      storage.importedDarsInfo = info;
+      return onStorageChange({
+        importedDars: {newValue: value},
+        importedDarsInfo: {newValue: info},
+      }, 'local');
     },
   };
 }
@@ -86,7 +91,7 @@ test('planner restores ungenerated preferences independently of the audit and ge
       await element('#schedule-preferences').listeners.input();
     }
     assert.equal(savedSchedule(), null);
-    setAudit(null);
+    await setAudit(null);
     assert.deepEqual(storage.schedulePreferences, {
       maxCourses: 0, startQuarter: 'Spring', startYear: 2029, desiredCourses: draft,
     });
@@ -101,6 +106,48 @@ test('planner restores ungenerated preferences independently of the audit and ge
     assert.equal(element('#start-year').value, '2029');
     assert.equal(element('#desired-courses').value, draft);
   });
+});
+
+test('the planner saves the opening audit and generates from the tab copy', async (t) => {
+  const info = {major: 'Computer Engineering', importedAt: '2026-11-24T12:00:00.000Z'};
+  const {element} = await loadPlanner(t, undefined, {importedDarsInfo: info});
+  assert.deepEqual(JSON.parse(window.sessionStorage.getItem(auditKey)), {
+    importedDars: [[], []], importedDarsInfo: info,
+  });
+
+  const get = t.mock.method(chrome.storage.local, 'get', async () => ({
+    importedDars: [['CSE 401'], []],
+    importedDarsInfo: {major: 'Computer Science', importedAt: '2026-11-25T12:00:00.000Z'},
+  }));
+  const fetch = t.mock.method(globalThis, 'fetch');
+  element('#desired-courses').value = 'CSE 401';
+  await element('#generate-schedule').listeners.click();
+  assert.equal(get.mock.callCount(), 0);
+  assert.ok(fetch.mock.calls.some(({arguments: [path]}) => path === 'data/uw_ce_core_courses.json'));
+  assert.equal(savedSchedule().groups[0].courses[0].code, 'CSE 401');
+  assert.equal(savedSchedule().auditImportedAt, info.importedAt);
+});
+
+test('a slow audit read cannot overwrite a newer import in the tab', async (t) => {
+  const {setAudit} = await loadPlanner(t);
+  const older = [[], ['CSE 401']];
+  const newer = [[], ['CSE 421']];
+  const readAudit = chrome.storage.local.get;
+  let finishOlderRead;
+  t.mock.method(chrome.storage.local, 'get', async (keys) => {
+    const saved = await readAudit(keys);
+    if (saved.importedDars === older) {
+      await new Promise((resolve) => { finishOlderRead = resolve; });
+    }
+    return saved;
+  });
+
+  const olderImport = setAudit(older);
+  await setAudit(newer);
+  finishOlderRead();
+  await olderImport;
+
+  assert.deepEqual(JSON.parse(window.sessionStorage.getItem(auditKey)).importedDars, newer);
 });
 
 test('generated results survive reload in the same tab and stay out of a fresh tab', async (t) => {
@@ -164,7 +211,7 @@ test('fresh planner waits for Generate and can retry after a catalog error', asy
   assert.equal(element('#schedule-status').textContent, '');
   assert.equal(element('#generate-schedule').disabled, false);
 
-  setAudit([[], [{name: 'CSE 4XX', notes: 'https://example.com/#core'}]]);
+  await setAudit([[], [{name: 'CSE 4XX', notes: 'https://example.com/#core'}]]);
   globalThis.fetch = async () => ({ok: false});
   await element('#generate-schedule').listeners.click();
   assert.equal(element('.schedule-results').hidden, true);
@@ -216,9 +263,14 @@ test('results page restores preferences, regenerates in place, and tracks audit 
   assert.ok(saved.groups.every((group) => group.courses.length === 0));
   assert.equal(saved.options.maxCourses, 0);
 
-  setAudit([[], [{name: 'XXX', courseType: ['W'], credits: 2}]]);
+  const replacement = [[], [{name: 'XXX', courseType: ['W'], credits: 2}]];
+  const replacementInfo = {importedAt: '2026-11-25T12:00:00.000Z'};
+  await setAudit(replacement, replacementInfo);
   assert.equal(element('.schedule-results').hidden, true);
   assert.equal(savedSchedule(), null);
+  assert.deepEqual(JSON.parse(window.sessionStorage.getItem(auditKey)), {
+    importedDars: replacement, importedDarsInfo: replacementInfo,
+  });
   assert.equal(element('#start-year').value, '2028');
   element('#desired-courses').value = '';
   await element('#generate-schedule').listeners.click();
@@ -232,16 +284,17 @@ test('results page restores preferences, regenerates in place, and tracks audit 
   assert.equal(template.children[2].textContent, '2 credits');
   assert.match(element('#schedule-status').textContent, /Includes 1 gen-ed template/);
 
-  setAudit(null);
+  await setAudit(null);
   assert.equal(element('#generate-schedule').disabled, true);
   assert.equal(element('#planner-open-dars').hidden, false);
   assert.equal(element('.schedule-results').hidden, true);
   assert.equal(element('#schedule-quarters').children.length, 0);
   assert.equal(savedSchedule(), null);
+  assert.equal(window.sessionStorage.getItem(auditKey), null);
   await element('#generate-schedule').listeners.click();
   assert.equal(savedSchedule(), null);
-  assert.match(element('#generate-hint').textContent, /Import your DARS audit/);
-  setAudit([[], []]);
+  assert.match(element('#generate-hint').textContent, /Import your DARS degree audit/);
+  await setAudit([[], []]);
   assert.equal(element('#generate-schedule').disabled, false);
   assert.equal(element('#planner-open-dars').hidden, true);
 });
@@ -264,7 +317,7 @@ test('generation in flight cannot put a deleted audit back on screen', async (t)
   globalThis.fetch = () => catalog;
   const generation = element('#generate-schedule').listeners.click();
   await new Promise((resolve) => setImmediate(resolve));
-  setAudit(null);
+  await setAudit(null);
   finishFetch({ok: true, json: async () => []});
   await generation;
   assert.equal(savedSchedule(), null);
@@ -282,7 +335,7 @@ test('Computer Engineering major loads uw_ce catalogs instead of uw_cse core/fun
     const json = await fs.readFile(`./extension/${path}`, 'utf8');
     return {ok: true, json: async () => JSON.parse(json)};
   };
-  setAudit([
+  await setAudit([
     ['CSE 123', 'CSE 311', 'CSE 332', 'CSE 351', 'CSE 369', 'MATH 126', 'PHYS 122'],
     [
       'E E 205',
@@ -315,7 +368,7 @@ test('Computer Science major uses uw_cse catalogs and does not load uw_ce catalo
     const json = await fs.readFile(`./extension/${path}`, 'utf8');
     return {ok: true, json: async () => JSON.parse(json)};
   };
-  setAudit([
+  await setAudit([
     ['CSE 123', 'CSE 311', 'CSE 332', 'CSE 351'],
     [{name: 'CSE 4XX', notes: 'https://www.cs.washington.edu/academics/undergraduate/degree-requirements/courses/#core'}],
   ]);
@@ -336,7 +389,7 @@ test('Data Science major loads uw_csed catalogs and prioritizes DS fundamentals 
     const json = await fs.readFile(`./extension/${path}`, 'utf8');
     return {ok: true, json: async () => JSON.parse(json)};
   };
-  setAudit([
+  await setAudit([
     ['CSE 123', 'CSE 311', 'CSE 312', 'CSE 331', 'CSE 332', 'CSE 344', 'CSE 351', 'MATH 208'],
     ['CSE 403', 'CSE 446', 'SOC 225'],
   ]);

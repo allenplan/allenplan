@@ -11,6 +11,7 @@ const desiredCourses = document.querySelector('#desired-courses');
 const startQuarter = document.querySelector('#start-quarter');
 const startYear = document.querySelector('#start-year');
 const PREFERENCES_KEY = 'schedulePreferences';
+const AUDIT_KEY = 'plannerAudit';
 const SCHEDULE_KEY = 'generatedSchedule';
 const WEEKDAY_NAMES = [
   ['M', 'Monday'],
@@ -327,10 +328,10 @@ function renderSchedule({groups, warnings}) {
   renderWeeklySchedules(groups);
 }
 
-/** Discards the tab's saved schedule, if session storage is available. */
-function discardSavedSchedule() {
+/** Discards a tab-local value, if session storage is available. */
+function discardTabValue(key) {
   try {
-    window.sessionStorage.removeItem(SCHEDULE_KEY);
+    window.sessionStorage.removeItem(key);
   } catch {
     // The browser can block access to session storage.
   }
@@ -341,7 +342,7 @@ function saveSchedule(schedule) {
   try {
     window.sessionStorage.setItem(SCHEDULE_KEY, JSON.stringify(schedule));
   } catch {
-    discardSavedSchedule();
+    discardTabValue(SCHEDULE_KEY);
     document.querySelector('#schedule-status').textContent += ' This result could not be saved for reload.';
   }
 }
@@ -360,7 +361,7 @@ function restoreSchedule(importedAt) {
       throw new Error('Invalid schedule');
     }
   } catch {
-    discardSavedSchedule();
+    discardTabValue(SCHEDULE_KEY);
     document.querySelector('.schedule-results').hidden = false;
     document.querySelector('#schedule-status').textContent =
         'Unable to load this schedule. Use the controls above to generate a new one.';
@@ -385,7 +386,7 @@ function clearSchedule() {
   const notice = document.querySelector('#schedule-warnings');
   notice.hidden = true;
   notice.replaceChildren();
-  discardSavedSchedule();
+  discardTabValue(SCHEDULE_KEY);
 }
 
 /** Updates generation controls when the saved audit becomes available or changes. */
@@ -398,37 +399,43 @@ function updateAvailability() {
       'Import your DARS degree audit through the AllenPlan popup to generate a schedule.';
 }
 
-/** Reads the current audit without relying on an open popup. */
-async function restoreAuditAvailability() {
-  const change = auditChange;
+/** Reads the extension's current import and stores it in this planner tab. */
+async function loadPlannerAudit(restoreResult = false) {
+  const change = ++auditChange;
+  auditAvailable = false;
+  auditLoadFailed = false;
+  discardTabValue(AUDIT_KEY);
+  updateAvailability();
   try {
-    const {importedDars, importedDarsInfo} = await chrome.storage.local.get(['importedDars', 'importedDarsInfo']);
+    const saved = await chrome.storage.local.get(['importedDars', 'importedDarsInfo']);
     if (change !== auditChange) return;
-    auditAvailable = isImportedDars(importedDars);
-    if (auditAvailable) restoreSchedule(importedDarsInfo?.importedAt ?? null);
-    else clearSchedule();
-    updateAvailability();
+    if (isImportedDars(saved.importedDars)) {
+      window.sessionStorage.setItem(AUDIT_KEY, JSON.stringify(saved));
+      auditAvailable = true;
+      if (restoreResult) restoreSchedule(saved.importedDarsInfo?.importedAt ?? null);
+    } else {
+      clearSchedule();
+    }
   } catch {
     if (change !== auditChange) return;
     auditAvailable = false;
     auditLoadFailed = true;
-    updateAvailability();
+  } finally {
+    if (change === auditChange) updateAvailability();
   }
 }
 
 /** Generates, displays, and saves a schedule for this tab. */
 async function regenerateSchedule() {
-  if (generating || !preferencesReady) return;
+  if (generating || !auditAvailable || !preferencesReady) return;
   generating = true;
   generateButton.disabled = true;
   generateHint.textContent = 'Generating your schedule...';
   let status;
   const change = auditChange;
   try {
-    const {importedDars, importedDarsInfo} = await chrome.storage.local.get(['importedDars', 'importedDarsInfo']);
-    if (change !== auditChange) return;
-    auditAvailable = isImportedDars(importedDars);
-    if (!auditAvailable) throw new Error('Import your DARS audit through the AllenPlan popup first.');
+    const {importedDars, importedDarsInfo} = JSON.parse(window.sessionStorage.getItem(AUDIT_KEY)) ?? {};
+    if (!isImportedDars(importedDars)) throw new Error('Reload the planner to load your degree audit.');
     const {desiredCourses: draft, ...limits} = readPreferences();
     const options = {...limits, desired: parseDesiredCourses(draft)};
     const generationOptions = importedDarsInfo?.major ?
@@ -457,12 +464,8 @@ document.querySelector('#reset-preferences').addEventListener('click', () => {
 });
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && (Object.hasOwn(changes, 'importedDars') || Object.hasOwn(changes, 'importedDarsInfo'))) {
-    auditChange++;
     clearSchedule();
-    auditLoadFailed = false;
-    if (Object.hasOwn(changes, 'importedDars')) auditAvailable = isImportedDars(changes.importedDars.newValue);
-    else restoreAuditAvailability();
-    updateAvailability();
+    return loadPlannerAudit();
   }
 });
-restoreAuditAvailability().then(restorePreferences);
+loadPlannerAudit(true).then(restorePreferences);
