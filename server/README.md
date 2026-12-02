@@ -16,11 +16,10 @@ triggers a scrape.
 
 ## Instructor ratings
 - **Weekly cron** (Mondays 14:00 UTC) reads the instructor names from the stored offerings, lists
-  UW teachers in six RMP departments (6 requests), and matches the names.
+  UW teachers in four RMP departments (4 requests), and matches the names.
 - **Matching** is automatic only when exactly one person fits the surname (and initial, if any),
-  checking Computer Science and Computer Engineering first, then Engineering, Electrical
-  Engineering, Information Science and HCDE. Shared surnames are left unmatched rather than
-  guessed.
+  checking Computer Science and Computer Engineering first, then Engineering and Electrical
+  Engineering. Shared surnames are left unmatched rather than guessed.
 - **Reviewed overrides** go in `src/instructor-overrides.js` (schedule name → RMP ID, or `null`
   for "no RMP profile"). `/v1/status` shows what still needs a decision.
 - Ratings are display-only in the extension; they never affect scheduling.

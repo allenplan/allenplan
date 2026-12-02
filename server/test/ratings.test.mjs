@@ -209,7 +209,7 @@ test('refreshRatings matches stored instructors and writes only when ratings cha
   assert.equal(first.result, 'updated');
   assert.equal(first.names, 30);
   assert.equal(first.matched, 30);
-  assert.equal(fetch.calls.length, 6, 'one request per department, none for overrides');
+  assert.equal(fetch.calls.length, 4, 'one request per department, none for overrides');
   const body = JSON.parse(kv.store.get(RATINGS_KEY).value);
   assert.equal(body.source, 'RateMyProfessors');
   assert.deepEqual(body.instructors[surname(3)], {name: `First3 ${surname(3)}`,
@@ -247,7 +247,7 @@ test('refreshRatings needs offerings first, and fetches overrides outside the de
   const status = await refreshRatings({
     kv, fetch, now: NOW, overrides: {[surname(1)]: elsewhere.legacyId, [surname(2)]: null},
   });
-  assert.equal(fetch.calls.length, 7);
+  assert.equal(fetch.calls.length, 5);
   assert.equal(status.matched, 29);
   const {instructors} = JSON.parse(kv.store.get(RATINGS_KEY).value);
   assert.equal(instructors[surname(1)].name, 'Mo Elsewhere');

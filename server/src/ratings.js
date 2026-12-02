@@ -15,11 +15,14 @@ export const RATINGS_SCHEMA_VERSION = 1;
 /**
  * RMP department IDs at UW, searched in priority order. A name is matched
  * against the first group where anyone has that surname. CSE faculty are
- * mostly filed under Computer Science; a few under the others.
+ * mostly filed under Computer Science; a few under the others. Information
+ * Science and HCDE were checked (Dec 2026) and matched nobody new, so they're
+ * left out to keep the run under the Worker's 10 ms CPU budget. Use
+ * instructor-overrides.js for anyone filed elsewhere.
  */
 export const DEPARTMENT_TIERS = [
   [11, 95], // Computer Science, Computer Engineering
-  [17, 107, 30, 2617], // Engineering, Electrical Engineering, Information Science, HCDE
+  [17, 107], // Engineering, Electrical Engineering
 ];
 
 /**
@@ -77,19 +80,35 @@ export function toRating(teacher) {
  * duplicate profiles for one person; those collapse to the one with the most
  * ratings.
  * @param {{initial: ?string, surname: string}} parsed
- * @param {!Array<!Object>} teachers
+ * @param {!Map<string, !Array<{first: string, teacher: !Object}>>} bySurname
+ *     A tier's teachers indexed by normalized surname (see indexBySurname).
  * @return {!Array<!Object>} One teacher record per distinct person.
  */
-function candidates({initial, surname}, teachers) {
+function candidates({initial, surname}, bySurname) {
   const people = new Map();
-  for (const teacher of teachers) {
-    if (normalize(teacher.lastName) !== normalize(surname)) continue;
-    if (initial && !normalize(teacher.firstName).startsWith(normalize(initial))) continue;
-    const key = `${normalize(teacher.firstName)}|${normalize(teacher.lastName)}`;
-    const best = people.get(key);
-    if (!best || (teacher.numRatings ?? 0) > (best.numRatings ?? 0)) people.set(key, teacher);
+  const prefix = initial ? normalize(initial) : '';
+  for (const {first, teacher} of bySurname.get(normalize(surname)) ?? []) {
+    if (!first.startsWith(prefix)) continue;
+    const best = people.get(first);
+    if (!best || (teacher.numRatings ?? 0) > (best.numRatings ?? 0)) people.set(first, teacher);
   }
   return [...people.values()];
+}
+
+/**
+ * Normalizes each teacher's names once, so matching stays cheap (the Worker
+ * has a 10 ms CPU budget per run).
+ * @param {!Array<!Object>} teachers
+ * @return {!Map<string, !Array<{first: string, teacher: !Object}>>}
+ */
+function indexBySurname(teachers) {
+  const index = new Map();
+  for (const teacher of teachers) {
+    const last = normalize(teacher.lastName);
+    if (!index.has(last)) index.set(last, []);
+    index.get(last).push({first: normalize(teacher.firstName), teacher});
+  }
+  return index;
 }
 
 /**
@@ -109,6 +128,7 @@ export function matchInstructors(names, tiers, overrides = {}, extraTeachers = [
   const instructors = {};
   const unmatched = [];
   const ambiguous = {};
+  const indexed = tiers.map(indexBySurname);
   for (const name of names) {
     if (Object.hasOwn(overrides, name)) {
       const id = overrides[name];
@@ -119,7 +139,7 @@ export function matchInstructors(names, tiers, overrides = {}, extraTeachers = [
     }
     const parsed = parseScheduleName(name);
     let found = [];
-    for (const tier of tiers) {
+    for (const tier of indexed) {
       found = candidates(parsed, tier);
       if (found.length) break;
     }

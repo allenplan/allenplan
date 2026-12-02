@@ -3,7 +3,7 @@
  * whole flow runs under `node --test` with a fake KV and fetch.
  *
  * Cost per run: 1 KV read (the stored offerings, for instructor names),
- * ~6 RMP requests (one per department in DEPARTMENT_TIERS, plus one if
+ * ~4 RMP requests (one per department in DEPARTMENT_TIERS, plus one if
  * overrides point outside them), 1 KV read and at most 2 KV writes.
  */
 
