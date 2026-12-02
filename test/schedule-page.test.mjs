@@ -3,9 +3,14 @@ import fs from 'node:fs/promises';
 import test from 'node:test';
 
 let plannerInstance = 0;
+const scheduleKey = 'generatedSchedule';
+
+function savedSchedule() {
+  return JSON.parse(window.sessionStorage.getItem(scheduleKey));
+}
 
 /** Opens the planner with a saved audit and an optional previously generated result. */
-async function loadPlanner(t, initial, storage = {}) {
+async function loadPlanner(t, initial, storage = {}, {session = new Map(), legacy = false} = {}) {
   const originals = new Map(['document', 'window', 'chrome', 'fetch'].map((name) =>
     [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
   t.after(() => {
@@ -31,11 +36,17 @@ async function loadPlanner(t, initial, storage = {}) {
     return elements.get(selector);
   };
   globalThis.document = {querySelector: element, createElement: node};
+  const location = new URL('chrome-extension://test/pages/schedule.html');
+  if (initial && legacy) location.hash = encodeURIComponent(JSON.stringify(initial));
+  else if (initial) session.set(scheduleKey, JSON.stringify(initial));
   globalThis.window = {
-    location: {hash: initial ? `#${encodeURIComponent(JSON.stringify(initial))}` : ''},
-    history: {replaceState: (_state, _title, url) => {
-      window.location.hash = new URL(url, 'chrome-extension://test/pages/schedule.html').hash;
-    }},
+    location,
+    history: {replaceState: (_state, _title, url) => { location.href = new URL(url, location).href; }},
+    sessionStorage: {
+      getItem: (key) => session.get(key) ?? null,
+      setItem: (key, value) => { session.set(key, value); },
+      removeItem: (key) => { session.delete(key); },
+    },
   };
   let audit = [[], []];
   let onStorageChange;
@@ -65,7 +76,7 @@ async function loadPlanner(t, initial, storage = {}) {
   };
 }
 
-test('planner restores ungenerated preferences independently of the audit and URL', async (t) => {
+test('planner restores ungenerated preferences independently of the audit and generated result', async (t) => {
   const storage = {};
   const draft = 'CSE 401,\nCSE ';
   await t.test('edit before generating', async (t) => {
@@ -77,7 +88,7 @@ test('planner restores ungenerated preferences independently of the audit and UR
       element(selector).value = value;
       await element('#schedule-preferences').listeners.input();
     }
-    assert.equal(window.location.hash, '');
+    assert.equal(savedSchedule(), null);
     setAudit(null);
     assert.deepEqual(storage.schedulePreferences, {
       maxCourses: 0, startQuarter: 'Spring', startYear: 2029, desiredCourses: draft,
@@ -95,13 +106,55 @@ test('planner restores ungenerated preferences independently of the audit and UR
   });
 });
 
+test('generated results survive reload in the same tab and stay out of a fresh tab', async (t) => {
+  const session = new Map();
+  const storage = {};
+  await t.test('generate', async (t) => {
+    const {element} = await loadPlanner(t, undefined, storage, {session});
+    element('#desired-courses').value = 'CSE 401';
+    await element('#generate-schedule').listeners.click();
+    assert.equal(savedSchedule().groups[0].courses[0].code, 'CSE 401');
+    assert.equal(window.location.hash, '');
+  });
+  await t.test('reload with the same session', async (t) => {
+    const {element} = await loadPlanner(t, undefined, storage, {session});
+    assert.equal(element('.schedule-results').hidden, false);
+    assert.match(element('#schedule-status').textContent, /1 course recommended/);
+    assert.equal(element('#desired-courses').value, 'CSE 401');
+  });
+  await t.test('open a new session with the same extension storage', async (t) => {
+    const {element} = await loadPlanner(t, undefined, storage);
+    assert.equal(element('.schedule-results').hidden, true);
+    assert.equal(savedSchedule(), null);
+  });
+});
+
+test('a legacy result fragment migrates into tab storage and disappears from the URL', async (t) => {
+  const groups = [{quarter: 'Autumn', courses: []}];
+  const {element} = await loadPlanner(t, groups, {}, {legacy: true});
+  assert.equal(element('.schedule-results').hidden, false);
+  assert.deepEqual(savedSchedule(), {groups, warnings: []});
+  assert.equal(window.location.hash, '');
+});
+
+test('the planner displays a generated result when the browser rejects the storage write', async (t) => {
+  const {element} = await loadPlanner(t, {groups: [{quarter: 'Autumn', courses: []}]});
+  window.sessionStorage.setItem = () => { throw new Error('Storage unavailable'); };
+  element('#desired-courses').value = 'CSE 401';
+  await element('#generate-schedule').listeners.click();
+  assert.equal(element('.schedule-results').hidden, false);
+  assert.match(element('#schedule-status').textContent, /1 course recommended.*could not be saved/);
+  assert.equal(savedSchedule(), null);
+  assert.equal(window.location.hash, '');
+});
+
 test('reset saves form defaults over an older result without regenerating', async (t) => {
   const storage = {};
   const {element} = await loadPlanner(t, {
     groups: [{quarter: 'Winter', courses: []}],
     options: {startQuarter: 'Winter', startYear: 2030, maxCourses: 1, desired: ['CSE 401']},
   }, storage);
-  const previousResult = window.location.hash;
+  const previousResult = savedSchedule();
   element('#schedule-preferences').form = {reset() {
     element('#start-quarter').value = 'Autumn';
     element('#start-year').value = '2026';
@@ -112,7 +165,7 @@ test('reset saves form defaults over an older result without regenerating', asyn
   assert.deepEqual(storage.schedulePreferences, {
     startQuarter: 'Autumn', startYear: 2026, maxCourses: 3, desiredCourses: '',
   });
-  assert.equal(window.location.hash, previousResult);
+  assert.deepEqual(savedSchedule(), previousResult);
 });
 
 test('fresh planner waits for Generate and can retry after a catalog error', async (t) => {
@@ -136,7 +189,8 @@ test('fresh planner waits for Generate and can retry after a catalog error', asy
   });
   await element('#generate-schedule').listeners.click();
   assert.equal(element('.schedule-results').hidden, false);
-  const {groups} = JSON.parse(decodeURIComponent(window.location.hash.slice(1)));
+  const {groups} = savedSchedule();
+  assert.equal(window.location.hash, '');
   assert.equal(groups[0].courses[0].code, 'CSE 421');
   assert.equal(element('#schedule-quarters').children.length, 3);
 });
@@ -154,32 +208,32 @@ test('results page restores preferences, regenerates in place, and tracks audit 
   assert.equal(element('#generate-schedule').disabled, false);
 
   await element('#generate-schedule').listeners.click();
-  let saved = JSON.parse(decodeURIComponent(window.location.hash.slice(1)));
+  let saved = savedSchedule();
   assert.equal(saved.groups[0].courses[0].code, 'CSE 401');
   assert.deepEqual(saved.groups.map((group) => group.quarter), ['Winter 2028', 'Spring 2028', 'Autumn 2028']);
   assert.equal(element('#schedule-quarters').children.length, 3);
   assert.match(element('#schedule-status').textContent, /1 course recommended/);
 
   element('#desired-courses').value = 'not a course';
-  const previousHash = window.location.hash;
+  const previousResult = savedSchedule();
   await element('#generate-schedule').listeners.click();
-  assert.equal(window.location.hash, previousHash);
+  assert.deepEqual(savedSchedule(), previousResult);
   assert.match(element('#generate-hint').textContent, /Invalid course/);
 
   element('#desired-courses').value = 'CSE 401';
   element('#max-cs-courses').value = '0';
   await element('#generate-schedule').listeners.click();
-  saved = JSON.parse(decodeURIComponent(window.location.hash.slice(1)));
+  saved = savedSchedule();
   assert.ok(saved.groups.every((group) => group.courses.length === 0));
   assert.equal(saved.options.maxCourses, 0);
 
   setAudit([[], [{name: 'XXX', courseType: ['W'], credits: 2}]]);
   assert.equal(element('.schedule-results').hidden, true);
-  assert.equal(window.location.hash, '');
+  assert.equal(savedSchedule(), null);
   assert.equal(element('#start-year').value, '2028');
   element('#desired-courses').value = '';
   await element('#generate-schedule').listeners.click();
-  saved = JSON.parse(decodeURIComponent(window.location.hash.slice(1)));
+  saved = savedSchedule();
   assert.equal(saved.groups[0].courses[0].isPlaceholder, true);
   assert.equal(saved.groups[0].courses[0].credits, '2');
   const template = element('#schedule-quarters').children[0].children[1].children[0];
@@ -194,24 +248,23 @@ test('results page restores preferences, regenerates in place, and tracks audit 
   assert.equal(element('#planner-open-dars').hidden, false);
   assert.equal(element('.schedule-results').hidden, true);
   assert.equal(element('#schedule-quarters').children.length, 0);
-  assert.equal(window.location.hash, '');
-  const savedHash = window.location.hash;
+  assert.equal(savedSchedule(), null);
   await element('#generate-schedule').listeners.click();
-  assert.equal(window.location.hash, savedHash);
+  assert.equal(savedSchedule(), null);
   assert.match(element('#generate-hint').textContent, /Import your DARS audit/);
   setAudit([[], []]);
   assert.equal(element('#generate-schedule').disabled, false);
   assert.equal(element('#planner-open-dars').hidden, true);
 });
 
-test('a result URL from a different audit opens with preferences and no stale schedule', async (t) => {
+test('a saved result from a different audit opens with preferences and no stale schedule', async (t) => {
   const {element} = await loadPlanner(t, {
     groups: [{quarter: 'Autumn', courses: []}],
     auditImportedAt: '2026-11-18T12:00:00.000Z',
     options: {maxCourses: 2},
   }, {importedDarsInfo: {importedAt: '2026-11-19T12:00:00.000Z'}});
   assert.equal(element('.schedule-results').hidden, true);
-  assert.equal(window.location.hash, '');
+  assert.equal(savedSchedule(), null);
   assert.equal(element('#max-cs-courses').value, '2');
 });
 
@@ -225,7 +278,7 @@ test('generation in flight cannot put a deleted audit back on screen', async (t)
   setAudit(null);
   finishFetch({ok: true, json: async () => []});
   await generation;
-  assert.equal(window.location.hash, '');
+  assert.equal(savedSchedule(), null);
   assert.equal(element('.schedule-results').hidden, true);
   assert.equal(element('#generate-schedule').disabled, true);
   assert.equal(element('#planner-open-dars').hidden, false);
@@ -255,7 +308,7 @@ test('Computer Engineering major loads uw_ce catalogs instead of uw_cse core/fun
     'data/uw_cse_courses.json',
     'data/uw_ee_courses.json',
   ]);
-  const {groups, warnings} = JSON.parse(decodeURIComponent(window.location.hash.slice(1)));
+  const {groups, warnings} = savedSchedule();
   assert.deepEqual(warnings, []);
   // E E 205 (fundamental) is prioritized over CSE 474 (CE core, which beats CS-only core like CSE 421).
   assert.equal(groups[0].courses[0].code, 'E E 205');
@@ -307,7 +360,7 @@ test('Data Science major loads uw_csed catalogs and prioritizes DS fundamentals 
     'data/uw_csed_courses.json',
     'data/uw_csed_fundamental_courses.json',
   ]);
-  const {groups, warnings} = JSON.parse(decodeURIComponent(window.location.hash.slice(1)));
+  const {groups, warnings} = savedSchedule();
   assert.deepEqual(warnings, []);
   // CSE 446 (DS fundamental + core, 103) beats SOC 225 (DS fundamental, 102) and CSE 403 (core only, 101).
   assert.equal(groups[0].courses[0].code, 'CSE 446');

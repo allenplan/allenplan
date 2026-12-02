@@ -11,6 +11,7 @@ const desiredCourses = document.querySelector('#desired-courses');
 const startQuarter = document.querySelector('#start-quarter');
 const startYear = document.querySelector('#start-year');
 const PREFERENCES_KEY = 'schedulePreferences';
+const SCHEDULE_KEY = 'generatedSchedule';
 const WEEKDAY_NAMES = [
   ['M', 'Monday'],
   ['T', 'Tuesday'],
@@ -28,7 +29,7 @@ let preferencesReady = false;
 let latestSave = 0;
 let auditChange = 0;
 
-/** Applies supported preferences, including the options in older result URLs. */
+/** Applies saved drafts and options from a generated schedule. */
 function applyPreferences(options) {
   if (['Autumn', 'Winter', 'Spring'].includes(options.startQuarter)) {
     startQuarter.value = options.startQuarter;
@@ -69,7 +70,7 @@ async function savePreferences() {
   }
 }
 
-/** Loads the saved draft over any preferences restored from an older result URL. */
+/** Loads the saved draft over any options restored from a generated schedule. */
 async function restorePreferences() {
   try {
     const saved = await chrome.storage.local.get(PREFERENCES_KEY);
@@ -248,32 +249,9 @@ function renderWeeklySchedules(groups) {
   weekly.hidden = weekly.children.length === 0;
 }
 
-/** Restores a generated schedule from the URL, or leaves a fresh planner empty. */
-function renderSchedule(restoreOptions = false, importedAt = null) {
-  if (!window.location.hash) return;
+/** Renders a generated schedule. */
+function renderSchedule({groups, warnings}) {
   document.querySelector('.schedule-results').hidden = false;
-  let groups;
-  let warnings;
-  try {
-    const data = JSON.parse(decodeURIComponent(window.location.hash.slice(1)));
-    // Continue to support schedule tabs opened before warnings were introduced.
-    groups = Array.isArray(data) ? data : data.groups;
-    warnings = Array.isArray(data) ? [] : data.warnings ?? [];
-    if (!Array.isArray(groups) || !groups.every((group) => group &&
-        typeof group.quarter === 'string' && Array.isArray(group.courses)) || !Array.isArray(warnings) ||
-        !warnings.every((warning) => typeof warning === 'string')) {
-      throw new Error('Invalid schedule');
-    }
-    if (restoreOptions && data.options) applyPreferences(data.options);
-    if (restoreOptions && (!auditAvailable || (data.auditImportedAt ?? null) !== importedAt)) {
-      clearSchedule();
-      return;
-    }
-  } catch {
-    document.querySelector('#schedule-status').textContent =
-        'Unable to load this schedule. Use the controls above to generate a new one.';
-    return;
-  }
   const container = document.querySelector('#schedule-quarters');
   const notice = document.querySelector('#schedule-warnings');
   notice.replaceChildren();
@@ -349,7 +327,66 @@ function renderSchedule(restoreOptions = false, importedAt = null) {
   renderWeeklySchedules(groups);
 }
 
-/** Removes the schedule from the page and URL while leaving form values intact. */
+/** Removes the fragment from URLs created by older versions of the planner. */
+function removeLegacyScheduleFragment() {
+  const {hash, pathname, search} = window.location;
+  if (hash) window.history.replaceState(null, '', pathname + search);
+  return hash;
+}
+
+/** Discards the tab's saved schedule, if session storage is available. */
+function discardSavedSchedule() {
+  try {
+    window.sessionStorage.removeItem(SCHEDULE_KEY);
+  } catch {
+    // The browser can block access to session storage.
+  }
+}
+
+/** Saves the displayed schedule so it can be restored after a reload. */
+function saveSchedule(schedule) {
+  try {
+    window.sessionStorage.setItem(SCHEDULE_KEY, JSON.stringify(schedule));
+  } catch {
+    discardSavedSchedule();
+    document.querySelector('#schedule-status').textContent += ' This result could not be saved for reload.';
+  }
+}
+
+/** Restores the tab's result or migrates a result from an older planner URL. */
+function restoreSchedule(importedAt) {
+  const fragment = removeLegacyScheduleFragment();
+  let schedule;
+  try {
+    const saved = fragment ? decodeURIComponent(fragment.slice(1)) : window.sessionStorage.getItem(SCHEDULE_KEY);
+    if (!saved) return;
+    const data = JSON.parse(saved);
+    // Old result URLs could contain an array before warnings were introduced.
+    const groups = Array.isArray(data) ? data : data.groups;
+    const warnings = Array.isArray(data) ? [] : data.warnings ?? [];
+    if (!Array.isArray(groups) || !groups.every((group) => group &&
+        typeof group.quarter === 'string' && Array.isArray(group.courses)) || !Array.isArray(warnings) ||
+        !warnings.every((warning) => typeof warning === 'string')) {
+      throw new Error('Invalid schedule');
+    }
+    schedule = {...(Array.isArray(data) ? {} : data), groups, warnings};
+  } catch {
+    discardSavedSchedule();
+    document.querySelector('.schedule-results').hidden = false;
+    document.querySelector('#schedule-status').textContent =
+        'Unable to load this schedule. Use the controls above to generate a new one.';
+    return;
+  }
+  if (schedule.options) applyPreferences(schedule.options);
+  if ((schedule.auditImportedAt ?? null) !== importedAt) {
+    clearSchedule();
+    return;
+  }
+  renderSchedule(schedule);
+  if (fragment) saveSchedule(schedule);
+}
+
+/** Removes the schedule from the page and tab storage while leaving form values intact. */
 function clearSchedule() {
   document.querySelector('.schedule-results').hidden = true;
   document.querySelector('#schedule-status').textContent = '';
@@ -360,7 +397,8 @@ function clearSchedule() {
   const notice = document.querySelector('#schedule-warnings');
   notice.hidden = true;
   notice.replaceChildren();
-  if (window.location.hash) window.history.replaceState(null, '', chrome.runtime.getURL('pages/schedule.html'));
+  discardSavedSchedule();
+  removeLegacyScheduleFragment();
 }
 
 /** Updates generation controls when the saved audit becomes available or changes. */
@@ -380,7 +418,7 @@ async function restoreAuditAvailability() {
     const {importedDars, importedDarsInfo} = await chrome.storage.local.get(['importedDars', 'importedDarsInfo']);
     if (change !== auditChange) return;
     auditAvailable = isImportedDars(importedDars);
-    if (auditAvailable) renderSchedule(true, importedDarsInfo?.importedAt ?? null);
+    if (auditAvailable) restoreSchedule(importedDarsInfo?.importedAt ?? null);
     else clearSchedule();
     updateAvailability();
   } catch {
@@ -391,7 +429,7 @@ async function restoreAuditAvailability() {
   }
 }
 
-/** Generates in this tab and updates its URL so refreshing preserves the result. */
+/** Generates, displays, and saves a schedule for this tab. */
 async function regenerateSchedule() {
   if (generating || !preferencesReady) return;
   generating = true;
@@ -412,9 +450,8 @@ async function regenerateSchedule() {
     if (change !== auditChange) return;
     const data = {groups: groupSchedule(courses, undefined, scheduleQuarters(options)), warnings, options,
       auditImportedAt: importedDarsInfo?.importedAt ?? null};
-    console.log('Generated schedule:', data);
-    window.history.replaceState(null, '', `#${encodeURIComponent(JSON.stringify(data))}`);
-    renderSchedule();
+    renderSchedule(data);
+    saveSchedule(data);
     status = 'Schedule updated.';
   } catch (error) {
     status = `Unable to generate your schedule: ${error.message || 'Please try again.'}`;
