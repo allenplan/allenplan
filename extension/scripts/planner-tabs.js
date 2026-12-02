@@ -22,6 +22,24 @@ export async function createPlanner(url, snapshot) {
   }
 }
 
+/** Looks up a pending planner copy in extension session storage. */
+export function plannerCopyKey(id) {
+  return 'plannerCopy:' + id;
+}
+
+/** Opens a copy with an explicit reference to the audit and draft it should use. */
+export async function createPlannerCopy(url, snapshot, draft) {
+  const id = crypto.randomUUID();
+  const key = plannerCopyKey(id);
+  await chrome.storage.session.set({[key]: {snapshot, draft}});
+  try {
+    return await chrome.tabs.create({url: `${url}?copy=${id}`});
+  } catch (error) {
+    await chrome.storage.session.remove(key);
+    throw error;
+  }
+}
+
 /** Returns to the most recently used open planner for this import. */
 export async function openSavedPlanner(url, snapshot) {
   const tabs = (await chrome.tabs.query({})).filter((tab) => (tab.pendingUrl || tab.url) === url);

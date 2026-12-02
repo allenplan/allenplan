@@ -11,7 +11,9 @@ function savedSchedule() {
 }
 
 /** Opens the planner with a saved audit and an optional previously generated result. */
-async function loadPlanner(t, initial, storage = {}, {session = new Map(), entries = {}, tabId = 42} = {}) {
+async function loadPlanner(t, initial, storage = {}, {
+  session = new Map(), entries = {}, tabId = 42, path = 'pages/schedule.html',
+} = {}) {
   const originals = new Map(['document', 'window', 'chrome', 'fetch'].map((name) =>
     [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
   t.after(() => {
@@ -44,7 +46,8 @@ async function loadPlanner(t, initial, storage = {}, {session = new Map(), entri
   if (initial) session.set(scheduleKey, JSON.stringify({warnings: [], auditImportedAt: null, ...initial}));
   globalThis.window = {
     addEventListener: (name, cb) => { listeners[name] = cb; },
-    location: new URL('chrome-extension://test/pages/schedule.html'),
+    location: new URL(path, 'chrome-extension://test/'),
+    history: {replaceState(_state, _title, url) { window.location = new URL(url); }},
     sessionStorage: {
       getItem: (key) => session.get(key) ?? null,
       setItem: (key, value) => { session.set(key, value); },
@@ -122,6 +125,10 @@ test('planner restores ungenerated preferences independently of the audit and ge
 test('the planner saves the opening audit and generates from the tab copy', async (t) => {
   const info = {major: 'Computer Engineering', importedAt: '2026-11-24T12:00:00.000Z'};
   const {element} = await loadPlanner(t, undefined, {importedDarsInfo: info});
+  const timestamp = new Date(info.importedAt).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'});
+  assert.equal(element('#planner-audit').hidden, false);
+  assert.equal(element('#planner-audit').textContent, `DARS audit · Computer Engineering · Imported ${timestamp}`);
+  assert.equal(element('#duplicate-planner').hidden, true);
   assert.deepEqual(JSON.parse(window.sessionStorage.getItem(auditKey)), {
     importedDars: [[], []], importedDarsInfo: info,
   });
@@ -153,40 +160,66 @@ test('a slow-opening planner gets its own import after another audit has been sa
 
 test('a duplicate can edit its own draft and a refreshed original keeps its audit, draft and result', async (t) => {
   const session = new Map();
-  let duplicateSession;
-  const storage = {importedDarsInfo: {id: 'first', importedAt: 'first'}};
+  const entries = {};
+  let copyPath;
+  const storage = {importedDarsInfo: {id: 'first', major: 'Computer Engineering', importedAt: 'first'}};
   await t.test('original', async (t) => {
-    const {element, setAudit} = await loadPlanner(t, undefined, storage, {session});
+    const {element, setAudit} = await loadPlanner(t, undefined, storage, {session, entries});
     element('#desired-courses').value = 'CSE 401';
     await element('#schedule-preferences').listeners.input();
     await element('#generate-schedule').listeners.click();
-    await setAudit([[], ['CSE 421']], {id: 'second', importedAt: 'second'});
+    await setAudit([[], ['CSE 421']], {id: 'second', major: 'Computer Science', importedAt: 'second'});
     assert.equal(element('.schedule-results').hidden, false);
+    assert.equal(element('#planner-audit').textContent, 'DARS audit · Computer Engineering');
     assert.equal(savedSchedule().auditImportedAt, 'first');
-    element('#desired-courses').value = 'CSE 401, CSE ';
+    element('#start-year').value = '2029';
     await element('#schedule-preferences').listeners.input();
-    chrome.tabs.duplicate = t.mock.fn(async (id) => {
-      assert.equal(id, 42);
-      duplicateSession = new Map(session);
+    chrome.tabs.create = t.mock.fn(async ({url}) => {
+      copyPath = url;
+      return {id: 43};
     });
     const duplicate = element('#duplicate-planner');
+    assert.equal(duplicate.hidden, false);
     await Promise.all([duplicate.listeners.click(), duplicate.listeners.click()]);
-    assert.equal(chrome.tabs.duplicate.mock.callCount(), 1);
+    assert.equal(chrome.tabs.create.mock.callCount(), 1);
+    const url = new URL(copyPath, 'chrome-extension://test/');
+    assert.equal(url.pathname, '/pages/schedule.html');
+    const pendingCopy = entries['plannerCopy:' + url.searchParams.get('copy')];
+    assert.deepEqual(pendingCopy, {
+      snapshot: JSON.parse(session.get(auditKey)),
+      draft: {startQuarter: 'Autumn', startYear: 2029, maxCourses: 3, desiredCourses: 'CSE 401'},
+    });
   });
-  await t.test('browser supplies a copy of the tab session', async (t) => {
-    const {element} = await loadPlanner(t, undefined, storage, {session: duplicateSession, tabId: 43});
-    assert.equal(element('#desired-courses').value, 'CSE 401, CSE ');
+  const duplicateSession = new Map();
+  await t.test('the copy generates automatically with an empty session and a different tab ID', async (t) => {
+    storage.schedulePreferences.desiredCourses = 'CSE 421';
+    const {element} = await loadPlanner(t, undefined, storage, {
+      session: duplicateSession, entries, tabId: 44, path: copyPath,
+    });
+    assert.equal(element('#desired-courses').value, 'CSE 401');
+    assert.equal(element('.schedule-results').hidden, false);
+    assert.equal(element('#duplicate-planner').hidden, false);
+    assert.equal(element('#planner-audit').textContent, 'DARS audit · Computer Engineering');
     assert.equal(savedSchedule().auditImportedAt, 'first');
     assert.deepEqual(savedSchedule().options.desired, ['CSE 401']);
+    assert.equal(savedSchedule().groups[0].quarter, 'Autumn 2029');
+    assert.equal(window.location.search, '');
+    assert.ok(!Object.keys(entries).some((key) => key.startsWith('plannerCopy:')));
     element('#desired-courses').value = '';
     await element('#schedule-preferences').listeners.input();
     await element('#generate-schedule').listeners.click();
     assert.equal(storage.schedulePreferences.desiredCourses, '');
   });
+  await t.test('reload the copy from the result generated on its first load', async (t) => {
+    const {element} = await loadPlanner(t, undefined, storage, {session: duplicateSession, entries, tabId: 44});
+    assert.equal(element('#desired-courses').value, '');
+    assert.equal(element('.schedule-results').hidden, false);
+  });
   await t.test('reload original', async (t) => {
     const {element} = await loadPlanner(t, undefined, storage, {session});
-    assert.equal(element('#desired-courses').value, 'CSE 401, CSE ');
+    assert.equal(element('#start-year').value, '2029');
     assert.equal(savedSchedule().auditImportedAt, 'first');
+    assert.equal(savedSchedule().groups[0].quarter, 'Autumn 2026');
     assert.equal(JSON.parse(window.sessionStorage.getItem(auditKey)).importedDarsInfo.id, 'first');
   });
   await t.test('reload after missing a deletion and another import', async (t) => {
@@ -198,21 +231,53 @@ test('a duplicate can edit its own draft and a refreshed original keeps its audi
   });
 });
 
-test('an ungenerated planner can retry duplication and a deleted audit cannot be duplicated', async (t) => {
-  const {element, setAudit} = await loadPlanner(t);
+test('duplication can be retried and is hidden until a schedule exists', async (t) => {
+  const entries = {};
+  const {element, setAudit} = await loadPlanner(t, undefined, {}, {entries});
   const duplicate = element('#duplicate-planner');
-  chrome.tabs.duplicate = t.mock.fn(async () => { throw new Error('Tab unavailable'); });
+  chrome.tabs.create = t.mock.fn(async () => { throw new Error('Tab unavailable'); });
+  assert.equal(duplicate.hidden, true);
+  await duplicate.listeners.click();
+  assert.equal(chrome.tabs.create.mock.callCount(), 0);
+  await element('#generate-schedule').listeners.click();
+  assert.equal(duplicate.hidden, false);
   await duplicate.listeners.click();
   assert.match(element('#generate-hint').textContent, /Unable to duplicate/);
+  assert.ok(!Object.keys(entries).some((key) => key.startsWith('plannerCopy:')));
   assert.equal(duplicate.disabled, false);
-  chrome.tabs.duplicate.mock.mockImplementation(async () => {});
+  chrome.tabs.create.mock.mockImplementation(async () => ({id: 43}));
   await duplicate.listeners.click();
-  assert.equal(savedSchedule(), null);
   assert.match(element('#generate-hint').textContent, /Planner duplicated/);
   await setAudit(null);
+  assert.equal(element('#planner-audit').hidden, true);
+  assert.equal(duplicate.hidden, true);
   assert.equal(duplicate.disabled, true);
   await duplicate.listeners.click();
-  assert.equal(chrome.tabs.duplicate.mock.callCount(), 2);
+  assert.equal(chrome.tabs.create.mock.callCount(), 2);
+});
+
+test('a copy with an invalid preference draft can generate after the draft is corrected', async (t) => {
+  const entries = {
+    'plannerCopy:pending': {
+      snapshot: {importedDars: [[], []]},
+      draft: {desiredCourses: 'CSE '},
+    },
+  };
+  const {element} = await loadPlanner(t, undefined, {}, {entries, path: 'pages/schedule.html?copy=pending'});
+  assert.equal(element('#desired-courses').value, 'CSE ');
+  assert.match(element('#generate-hint').textContent, /Invalid course/);
+  assert.equal(element('.schedule-results').hidden, true);
+  element('#desired-courses').value = 'CSE 401';
+  await element('#schedule-preferences').listeners.input();
+  await element('#generate-schedule').listeners.click();
+  assert.equal(element('.schedule-results').hidden, false);
+});
+
+test('an unavailable copy reports the problem instead of loading the latest saved audit', async (t) => {
+  const {element} = await loadPlanner(t, undefined, {}, {path: 'pages/schedule.html?copy=missing'});
+  assert.equal(element('#generate-schedule').disabled, true);
+  assert.match(element('#generate-hint').textContent, /Unable to load this copy/);
+  assert.equal(window.sessionStorage.getItem(auditKey), null);
 });
 
 test('generated results survive reload in the same tab and stay out of a fresh tab', async (t) => {

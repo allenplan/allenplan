@@ -24,7 +24,8 @@ After a successful import or reimport, open a new planner tab, even when importi
 - Save edits to the CS course limit, desired courses, start quarter, and start year as the user makes them. Restore the tab’s draft on reload. A fresh planner starts with the most recently saved preferences.
 - **Reset to defaults** restores and saves the form’s default preferences. Choose **Generate schedule** to apply them to a new schedule.
 - After import or reimport, show the preferences. Reveal results when the user chooses **Generate schedule**. Subsequent generations update the same page.
-- **Duplicate planner** opens a copy of this tab’s audit, preference draft, and any generated schedule. The two tabs can then be edited independently.
+- Show the major and import time of the audit used by this planner.
+- Once a schedule is generated, **Duplicate planner** opens a new tab and generates a schedule using this tab’s audit and current preferences. The two tabs can then be edited independently.
 - **Delete imported audit** clears the saved audit and the audit and results in every open planner while preserving preferences. An open planner immediately disables **Generate schedule**, explains that an audit is required, and offers **Open DARS**.
 
 ## Help

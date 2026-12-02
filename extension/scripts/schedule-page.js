@@ -1,10 +1,11 @@
 import {groupSchedule, isImportedDars, parseDesiredCourses, scheduleQuarters} from './schedule.mjs';
-import {plannerTabKey, importId} from './planner-tabs.js';
+import {createPlannerCopy, importId, plannerCopyKey, plannerTabKey} from './planner-tabs.js';
 import {generateFromAudit} from './schedule-generation.js';
 
 const generateButton = document.querySelector('#generate-schedule');
 const duplicateButton = document.querySelector('#duplicate-planner');
 const generateHint = document.querySelector('#generate-hint');
+const auditLabel = document.querySelector('#planner-audit');
 const openDarsLink = document.querySelector('#planner-open-dars');
 const preferenceFields = document.querySelector('#schedule-preferences');
 const preferencesStatus = document.querySelector('#preferences-status');
@@ -31,6 +32,7 @@ let auditLoadFailed = false;
 let preferencesReady = false;
 let latestSave = 0;
 let auditChange = 0;
+let scheduleGenerated = false;
 
 /** Applies saved drafts and options from a generated schedule. */
 function applyPreferences(options) {
@@ -76,10 +78,13 @@ async function savePreferences() {
 }
 
 /** Keeps this tab’s draft across reloads and seeds a new tab from the saved defaults. */
-async function restorePreferences() {
+async function restorePreferences(copiedDraft) {
   try {
     const draft = window.sessionStorage.getItem(PREFERENCES_KEY);
-    if (draft) {
+    if (copiedDraft) {
+      applyPreferences(copiedDraft);
+      window.sessionStorage.setItem(PREFERENCES_KEY, JSON.stringify(copiedDraft));
+    } else if (draft) {
       applyPreferences(JSON.parse(draft));
     } else {
       const saved = await chrome.storage.local.get(PREFERENCES_KEY);
@@ -336,6 +341,7 @@ function renderSchedule({groups, warnings}) {
     container.append(section);
   }
   renderWeeklySchedules(groups);
+  scheduleGenerated = true;
 }
 
 /** Discards a tab-local value, if session storage is available. */
@@ -361,9 +367,8 @@ function saveSchedule(schedule) {
 function restoreSchedule(importedAt) {
   let schedule;
   try {
-    const saved = window.sessionStorage.getItem(SCHEDULE_KEY);
-    if (!saved) return;
-    schedule = JSON.parse(saved);
+    schedule = JSON.parse(window.sessionStorage.getItem(SCHEDULE_KEY));
+    if (!schedule) return;
     const {groups, warnings} = schedule;
     if (!Array.isArray(groups) || !groups.every((group) => group &&
         typeof group.quarter === 'string' && Array.isArray(group.courses)) || !Array.isArray(warnings) ||
@@ -387,6 +392,7 @@ function restoreSchedule(importedAt) {
 
 /** Removes the schedule from the page and tab storage while leaving form values intact. */
 function clearSchedule() {
+  scheduleGenerated = false;
   document.querySelector('.schedule-results').hidden = true;
   document.querySelector('#schedule-status').textContent = '';
   document.querySelector('#schedule-quarters').replaceChildren();
@@ -402,27 +408,54 @@ function clearSchedule() {
 /** Enables planner actions once the audit and draft are ready. */
 function updateButtons() {
   generateButton.disabled = plannerBusy || !auditAvailable || !preferencesReady;
-  duplicateButton.disabled = generateButton.disabled;
+  duplicateButton.hidden = !scheduleGenerated;
+  duplicateButton.disabled = generateButton.disabled || duplicateButton.hidden;
 }
 
 /** Updates the controls and guidance when the audit changes. */
 function updateAvailability() {
   updateButtons();
+  auditLabel.hidden = !auditAvailable;
   openDarsLink.hidden = auditAvailable || auditLoadFailed;
   generateHint.textContent = auditLoadFailed ?
       'Unable to load your saved audit. Reload this page to try again.' : auditAvailable ?
-      'Your imported audit is ready.' :
+      '' :
       'Import your DARS degree audit through the AllenPlan popup to generate a schedule.';
 }
 
-/** Restores this tab first, including when the browser duplicates it. */
-async function loadPlannerAudit() {
+/** Labels the audit saved in this tab. */
+function showAuditLabel(info) {
+  const parts = ['DARS audit', info?.major];
+  if (info?.importedAt) {
+    const importedAt = new Date(info.importedAt);
+    if (!Number.isNaN(importedAt.getTime())) {
+      const timestamp = importedAt.toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'});
+      parts.push(`Imported ${timestamp}`);
+    }
+  }
+  auditLabel.textContent = parts.filter(Boolean).join(' · ');
+}
+
+/** Removes the one-time reference after the copy has finished initializing. */
+async function finishPlannerCopy(url, key) {
+  url.searchParams.delete('copy');
+  window.history.replaceState(null, '', url);
+  await chrome.storage.session.remove(key);
+}
+
+/** Restores the planner and registers its audit for the popup shortcut. */
+async function initializePlanner() {
   const change = auditChange;
+  const url = new URL(window.location.href);
+  const copyId = url.searchParams.get('copy');
+  const copyKey = copyId && plannerCopyKey(copyId);
   try {
+    const copy = copyKey && (await chrome.storage.session.get(copyKey))[copyKey];
+    if (copyKey && !copy) throw new Error('Planner copy unavailable');
     const tab = await chrome.tabs.getCurrent();
     const key = plannerTabKey(tab.id);
     const entry = (await chrome.storage.session.get(key))[key];
-    let snapshot = entry?.snapshot ?? JSON.parse(window.sessionStorage.getItem(AUDIT_KEY));
+    let snapshot = copy?.snapshot ?? entry?.snapshot ?? JSON.parse(window.sessionStorage.getItem(AUDIT_KEY));
     const saved = await chrome.storage.local.get(snapshot || entry ? 'auditDeletionId' :
         ['importedDars', 'importedDarsInfo', 'auditDeletionId']);
     if (change !== auditChange) return;
@@ -434,11 +467,21 @@ async function loadPlannerAudit() {
       discardTabValue(AUDIT_KEY);
       clearSchedule();
       await chrome.storage.session.set({[key]: {}});
+      if (copy) await finishPlannerCopy(url, copyKey);
       return;
     }
     window.sessionStorage.setItem(AUDIT_KEY, JSON.stringify(snapshot));
     auditAvailable = true;
-    restoreSchedule(snapshot.importedDarsInfo?.importedAt ?? null);
+    showAuditLabel(snapshot.importedDarsInfo);
+    if (!copy) restoreSchedule(snapshot.importedDarsInfo?.importedAt ?? null);
+    await restorePreferences(copy?.draft);
+    if (change !== auditChange) return;
+
+    if (copy) {
+      await regenerateSchedule();
+      await finishPlannerCopy(url, copyKey);
+      if (change !== auditChange) return;
+    }
 
     const id = importId(snapshot.importedDarsInfo);
     const recordUse = (lastUsed) => chrome.storage.session.set({[key]: {importId: id, lastUsed}});
@@ -453,7 +496,10 @@ async function loadPlannerAudit() {
     if (change !== auditChange) return;
     auditLoadFailed = !auditAvailable;
   } finally {
-    updateAvailability();
+    if (!preferencesReady) await restorePreferences();
+    if (copyKey && auditLoadFailed) {
+      generateHint.textContent = 'Unable to load this copy. Try duplicating the original planner again.';
+    }
   }
 }
 
@@ -488,15 +534,14 @@ async function regenerateSchedule() {
   }
 }
 
-/** Uses the browser's Duplicate Tab action to copy this planner's session. */
+/** Opens a new planner that generates from this audit and preference draft. */
 async function duplicatePlanner() {
   if (duplicateButton.disabled) return;
   plannerBusy = true;
   updateButtons();
   try {
-    const tab = await chrome.tabs.getCurrent();
-    if (!auditAvailable) return;
-    await chrome.tabs.duplicate(tab.id);
+    const snapshot = JSON.parse(window.sessionStorage.getItem(AUDIT_KEY));
+    await createPlannerCopy(chrome.runtime.getURL('pages/schedule.html'), snapshot, readPreferences());
     if (auditAvailable) generateHint.textContent = 'Planner duplicated.';
   } catch {
     if (auditAvailable) generateHint.textContent = 'Unable to duplicate this planner. Please try again.';
@@ -524,4 +569,4 @@ chrome.storage.onChanged.addListener((changes, area) => {
     updateAvailability();
   }
 });
-loadPlannerAudit().then(restorePreferences);
+initializePlanner();
