@@ -239,7 +239,7 @@ function section(name, sln, type, days, start_time, end_time) {
   return {section: name, sln, type, meetings: [{days, start_time, end_time}]};
 }
 
-test('Winter plans expand lecture and quiz meetings into a weekly schedule', () => {
+test('Winter plans include the selected lecture and quiz with their meeting times', () => {
   const lecture = section('A', '10001', 'lecture', ['M', 'W'], '10:00', '10:50');
   const quiz = section('AA', '10002', 'quiz', ['T'], '09:00', '09:50');
   const graph = CourseGraph.fromCatalog([{
@@ -248,11 +248,6 @@ test('Winter plans expand lecture and quiz meetings into a weekly schedule', () 
   const [winter] = ScheduleCalculator.planQuarters(graph, [], ['Winter 2027'], {desired: ['CSE 100']});
 
   assert.deepEqual(winter.sections, [{code: 'CSE 100', lecture, quiz}]);
-  assert.deepEqual(winter.weeklySchedule, [
-    {day: 'M', code: 'CSE 100', section: 'A', type: 'lecture', sln: '10001', start_time: '10:00', end_time: '10:50'},
-    {day: 'T', code: 'CSE 100', section: 'AA', type: 'quiz', sln: '10002', start_time: '09:00', end_time: '09:50'},
-    {day: 'W', code: 'CSE 100', section: 'A', type: 'lecture', sln: '10001', start_time: '10:00', end_time: '10:50'},
-  ]);
 });
 
 test('Winter plans choose a matching quiz that fits around other lectures', () => {
@@ -272,9 +267,6 @@ test('Winter plans choose a matching quiz that fits around other lectures', () =
     {code: 'CSE 100', lecture, quiz: matchingQuiz},
     {code: 'CSE 150', lecture: otherLecture, quiz: null},
   ]);
-  const thursday = winter.weeklySchedule.filter(({day}) => day === 'Th');
-  assert.equal(thursday.length, 2);
-  assert.equal(thursday[0].end_time, thursday[1].start_time);
 });
 
 test('Winter plans defer a course when its required quiz cannot fit', () => {
@@ -287,7 +279,7 @@ test('Winter plans defer a course when its required quiz cannot fit', () => {
   const options = {desired: ['CSE 100', 'CSE 150']};
   const [winter, spring] = ScheduleCalculator.planQuarters(graph, [], ['Winter 2027', 'Spring 2027'], options);
   assert.deepEqual(winter.courses, ['CSE 100']);
-  assert.deepEqual(winter.weeklySchedule.map(({sln}) => sln), ['10001', '10002']);
+  assert.deepEqual(winter.sections.map(({lecture, quiz}) => [lecture.sln, quiz.sln]), [['10001', '10002']]);
   assert.deepEqual(spring.courses, ['CSE 150']);
 
   const [untimed] = ScheduleCalculator.planQuarters(graph, [], ['Winter 2027'], {...options, includeTimes: false});

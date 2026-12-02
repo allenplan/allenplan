@@ -25,7 +25,6 @@ const WEEKDAY_NAMES = [
   ['Sa', 'Saturday'],
   ['Su', 'Sunday'],
 ];
-const WEEKDAY_ORDER = new Map(WEEKDAY_NAMES.map(([code], index) => [code, index]));
 let plannerBusy = false;
 let auditAvailable = false;
 let auditLoadFailed = false;
@@ -172,57 +171,60 @@ function createCourseSectionsList(sections) {
   return list;
 }
 
-/** Collects and sorts all weekly meeting blocks for a quarter. */
-function collectWeeklyMeetings(courses, fallbackSchedule = []) {
-  const meetings = [];
+/** Groups a quarter's assigned meetings by day and sorts each day by time. */
+function groupMeetingsByDay(courses) {
+  const meetingsByDay = new Map();
   for (const course of courses) {
     if (!Array.isArray(course.sections)) continue;
     for (const sec of course.sections) {
       if (!Array.isArray(sec?.meetings)) continue;
       for (const meeting of sec.meetings) {
         if (!Array.isArray(meeting?.days)) continue;
+        const block = {
+          code: course.code,
+          section: sec.section,
+          type: sec.type,
+          sln: sec.sln,
+          start_time: meeting.start_time ?? '',
+          end_time: meeting.end_time ?? '',
+        };
         for (const day of meeting.days) {
-          meetings.push({
-            day,
-            code: course.code,
-            section: sec.section ?? '',
-            type: sec.type ?? '',
-            sln: sec.sln ?? '',
-            start_time: meeting.start_time ?? '',
-            end_time: meeting.end_time ?? '',
-          });
+          const dayMeetings = meetingsByDay.get(day);
+          if (dayMeetings) dayMeetings.push(block);
+          else meetingsByDay.set(day, [block]);
         }
       }
     }
   }
-  const source = meetings.length ? meetings :
-      (Array.isArray(fallbackSchedule) ? fallbackSchedule : []);
-  return [...source].sort((a, b) =>
-    (WEEKDAY_ORDER.get(a.day) ?? 99) - (WEEKDAY_ORDER.get(b.day) ?? 99) ||
-    String(a.start_time ?? '').localeCompare(String(b.start_time ?? '')) ||
-    String(a.end_time ?? '').localeCompare(String(b.end_time ?? '')) ||
-    String(a.code ?? '').localeCompare(String(b.code ?? '')));
+  for (const meetings of meetingsByDay.values()) {
+    meetings.sort((a, b) =>
+      String(a.start_time).localeCompare(String(b.start_time)) ||
+      String(a.end_time).localeCompare(String(b.end_time)) ||
+      String(a.code ?? '').localeCompare(String(b.code ?? '')));
+  }
+  return meetingsByDay;
 }
 
-/** Renders weekday schedule grids for quarters with assigned meeting times. */
+/** Renders weekly grids and returns the quarters with assigned meeting times. */
 function renderWeeklySchedules(groups) {
   const weekly = document.querySelector('#schedule-weekly');
   weekly.replaceChildren();
-  for (const group of groups) {
-    const meetings = collectWeeklyMeetings(group.courses, group.weeklySchedule);
-    if (meetings.length === 0) continue;
+  const timedQuarters = [];
+  for (const {quarter, courses} of groups) {
+    const meetingsByDay = groupMeetingsByDay(courses);
+    if (meetingsByDay.size === 0) continue;
     const card = cloneTemplate('weekly-schedule-template');
-    card.querySelector('h3').textContent = `${group.quarter} weekly schedule`;
+    card.querySelector('h3').textContent = `${quarter} weekly schedule`;
     const grid = card.querySelector('.weekly-grid');
-    const hasWeekend = meetings.some((m) => m.day === 'Sa' || m.day === 'Su');
+    const hasWeekend = meetingsByDay.has('Sa') || meetingsByDay.has('Su');
     const visibleDays = hasWeekend ? WEEKDAY_NAMES : WEEKDAY_NAMES.slice(0, 5);
     if (hasWeekend) grid.classList.add('weekly-grid-weekend');
     for (const [dayCode, dayName] of visibleDays) {
       const dayColumn = cloneTemplate('weekly-day-template');
       dayColumn.querySelector('h4').textContent = dayName;
-      const dayMeetings = meetings.filter((m) => m.day === dayCode);
+      const dayMeetings = meetingsByDay.get(dayCode);
       const list = dayColumn.querySelector('.weekly-list');
-      if (dayMeetings.length === 0) {
+      if (!dayMeetings) {
         list.remove();
       } else {
         dayColumn.querySelector('.weekly-empty').remove();
@@ -240,8 +242,10 @@ function renderWeeklySchedules(groups) {
       grid.append(dayColumn);
     }
     weekly.append(card);
+    timedQuarters.push(quarter);
   }
-  weekly.hidden = weekly.children.length === 0;
+  weekly.hidden = timedQuarters.length === 0;
+  return timedQuarters;
 }
 
 /** Fills a course row with its credits, requirement note, or assigned sections. */
@@ -290,9 +294,7 @@ function renderSchedule({groups, warnings}) {
   const courseCount = groups.reduce((total, group) => total + group.courses.length, 0);
   const templateCount = groups.reduce((total, group) =>
     total + group.courses.filter((course) => course.isPlaceholder).length, 0);
-  const timedQuarters = groups
-      .filter((group) => collectWeeklyMeetings(group.courses, group.weeklySchedule).length > 0)
-      .map((group) => group.quarter);
+  const timedQuarters = renderWeeklySchedules(groups);
   document.querySelector('#schedule-status').textContent = courseCount ?
       `${courseCount} course${courseCount === 1 ? '' : 's'} recommended from your degree audit.${templateCount ? ` Includes ${templateCount} gen-ed template${templateCount === 1 ? '' : 's'}.` : ''}${timedQuarters.length ? ` Includes meeting times for ${timedQuarters.join(', ')}.` : ''}` :
       'No courses scheduled. Check your course limit and remaining requirements in the supported catalog.';
@@ -313,7 +315,6 @@ function renderSchedule({groups, warnings}) {
     }
     container.append(section);
   }
-  renderWeeklySchedules(groups);
   scheduleGenerated = true;
 }
 

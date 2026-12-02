@@ -485,9 +485,9 @@ test('schedule templates render section times, weekend meetings, and empty state
           credits: '4',
           sections: [
             {type: 'lecture', section: 'A', sln: '12345',
-              meetings: [{days: ['M'], start_time: '09:00', end_time: '09:50'}]},
+              meetings: [{days: ['M', 'W'], start_time: '09:00', end_time: '09:50'}]},
             {type: 'quiz', section: 'AA',
-              meetings: [{days: ['Sa'], start_time: '11:30', end_time: '12:20'}]},
+              meetings: [{days: ['M', 'Sa'], start_time: '08:30', end_time: '09:00'}]},
           ],
         },
         {code: 'CSE 421', credits: ''},
@@ -506,7 +506,7 @@ test('schedule templates render section times, weekend meetings, and empty state
   assert.equal(untimed.querySelector('.no-times').textContent, 'Meeting times not available');
 
   const [lecture, quiz] = timed.querySelector('.course-sections').children;
-  assert.equal(lecture.querySelector('.section-time').textContent, 'M 9:00–9:50 AM');
+  assert.equal(lecture.querySelector('.section-time').textContent, 'MW 9:00–9:50 AM');
   assert.equal(lecture.querySelector('.section-sln').textContent, 'SLN 12345');
   assert.equal(quiz.className, 'section-quiz');
   assert.equal(quiz.querySelector('.section-sln'), null);
@@ -514,16 +514,19 @@ test('schedule templates render section times, weekend meetings, and empty state
   const weekly = element('#schedule-weekly');
   assert.equal(weekly.hidden, false);
   assert.equal(weekly.children.length, 1);
+  assert.match(element('#schedule-status').textContent, /Includes meeting times for Winter 2027\.$/);
   const grid = weekly.querySelector('.weekly-grid-weekend');
   assert.equal(grid.children.length, 7);
-  assert.equal(grid.children[1].querySelector('.weekly-empty').textContent, 'No scheduled classes');
-  const saturday = grid.children[5];
+  const [monday, tuesday, wednesday, , , saturday] = grid.children;
+  assert.deepEqual(monday.querySelector('.weekly-list').children.map((row) =>
+    row.querySelector('.weekly-time').textContent), ['8:30–9:00 AM', '9:00–9:50 AM']);
+  assert.equal(tuesday.querySelector('.weekly-empty').textContent, 'No scheduled classes');
+  assert.equal(wednesday.querySelector('.weekly-meta').textContent, 'Lecture A · SLN 12345');
   assert.equal(saturday.querySelector('h4').textContent, 'Saturday');
   assert.equal(saturday.querySelector('.weekly-empty'), null);
   assert.equal(saturday.querySelector('.weekly-quiz').querySelector('.weekly-time').textContent,
-      '11:30 AM–12:20 PM');
-  assert.equal(grid.querySelector('.weekly-course').textContent, 'CSE 401');
-  assert.equal(grid.querySelector('.weekly-meta').textContent, 'Lecture A · SLN 12345');
+      '8:30–9:00 AM');
+  assert.equal(saturday.querySelector('.weekly-course').textContent, 'CSE 401');
 });
 
 test('a saved result from a different audit opens with preferences and no stale schedule', async (t) => {

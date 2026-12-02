@@ -1,7 +1,5 @@
 import csCoreCatalog from '../data/uw_cse_core_courses.json' with {type: 'json'};
 
-const WEEKDAYS = ['M', 'T', 'W', 'Th', 'F', 'Sa', 'Su'];
-
 /** Find a compatible choice of lecture and quiz sections for the entire course set. */
 function assignSections(graph, codes) {
   const choices = codes
@@ -31,17 +29,6 @@ function assignSections(graph, codes) {
 
   return search(0) ? codes.filter((code) => selected.has(code))
       .map((code) => ({code, ...selected.get(code)})) : null;
-}
-
-/** Expand section meetings into a weekly list ordered by weekday and start time. */
-function buildWeeklySchedule(sections) {
-  return sections.flatMap(({code, lecture, quiz}) => [lecture, quiz].filter(Boolean)
-      .flatMap(({section, type, sln, meetings = []}) => meetings.flatMap((meeting) =>
-        meeting.days.map((day) => ({
-          day, code, section, type, sln, start_time: meeting.start_time, end_time: meeting.end_time,
-        })))))
-      .sort((a, b) => WEEKDAYS.indexOf(a.day) - WEEKDAYS.indexOf(b.day) ||
-        a.start_time.localeCompare(b.start_time));
 }
 
 const csCoreCourses = csCoreCatalog.filter(({code}) => code !== 'CSE 331');
@@ -572,7 +559,6 @@ export class ScheduleCalculator {
       const result = { quarter, courses, credits: cseCredits };
       if (timed) {
         result.sections = assignSections(graph, courses);
-        result.weeklySchedule = buildWeeklySchedule(result.sections);
       }
       return result;
     });
