@@ -327,13 +327,6 @@ function renderSchedule({groups, warnings}) {
   renderWeeklySchedules(groups);
 }
 
-/** Removes the fragment from URLs created by older versions of the planner. */
-function removeLegacyScheduleFragment() {
-  const {hash, pathname, search} = window.location;
-  if (hash) window.history.replaceState(null, '', pathname + search);
-  return hash;
-}
-
 /** Discards the tab's saved schedule, if session storage is available. */
 function discardSavedSchedule() {
   try {
@@ -353,23 +346,19 @@ function saveSchedule(schedule) {
   }
 }
 
-/** Restores the tab's result or migrates a result from an older planner URL. */
+/** Restores the result saved in this tab. */
 function restoreSchedule(importedAt) {
-  const fragment = removeLegacyScheduleFragment();
   let schedule;
   try {
-    const saved = fragment ? decodeURIComponent(fragment.slice(1)) : window.sessionStorage.getItem(SCHEDULE_KEY);
+    const saved = window.sessionStorage.getItem(SCHEDULE_KEY);
     if (!saved) return;
-    const data = JSON.parse(saved);
-    // Old result URLs could contain an array before warnings were introduced.
-    const groups = Array.isArray(data) ? data : data.groups;
-    const warnings = Array.isArray(data) ? [] : data.warnings ?? [];
+    schedule = JSON.parse(saved);
+    const {groups, warnings} = schedule;
     if (!Array.isArray(groups) || !groups.every((group) => group &&
         typeof group.quarter === 'string' && Array.isArray(group.courses)) || !Array.isArray(warnings) ||
         !warnings.every((warning) => typeof warning === 'string')) {
       throw new Error('Invalid schedule');
     }
-    schedule = {...(Array.isArray(data) ? {} : data), groups, warnings};
   } catch {
     discardSavedSchedule();
     document.querySelector('.schedule-results').hidden = false;
@@ -378,12 +367,11 @@ function restoreSchedule(importedAt) {
     return;
   }
   if (schedule.options) applyPreferences(schedule.options);
-  if ((schedule.auditImportedAt ?? null) !== importedAt) {
+  if (schedule.auditImportedAt !== importedAt) {
     clearSchedule();
     return;
   }
   renderSchedule(schedule);
-  if (fragment) saveSchedule(schedule);
 }
 
 /** Removes the schedule from the page and tab storage while leaving form values intact. */
@@ -398,7 +386,6 @@ function clearSchedule() {
   notice.hidden = true;
   notice.replaceChildren();
   discardSavedSchedule();
-  removeLegacyScheduleFragment();
 }
 
 /** Updates generation controls when the saved audit becomes available or changes. */

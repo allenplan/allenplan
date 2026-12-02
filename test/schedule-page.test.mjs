@@ -10,7 +10,7 @@ function savedSchedule() {
 }
 
 /** Opens the planner with a saved audit and an optional previously generated result. */
-async function loadPlanner(t, initial, storage = {}, {session = new Map(), legacy = false} = {}) {
+async function loadPlanner(t, initial, storage = {}, {session = new Map()} = {}) {
   const originals = new Map(['document', 'window', 'chrome', 'fetch'].map((name) =>
     [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
   t.after(() => {
@@ -36,12 +36,9 @@ async function loadPlanner(t, initial, storage = {}, {session = new Map(), legac
     return elements.get(selector);
   };
   globalThis.document = {querySelector: element, createElement: node};
-  const location = new URL('chrome-extension://test/pages/schedule.html');
-  if (initial && legacy) location.hash = encodeURIComponent(JSON.stringify(initial));
-  else if (initial) session.set(scheduleKey, JSON.stringify(initial));
+  if (initial) session.set(scheduleKey, JSON.stringify({warnings: [], auditImportedAt: null, ...initial}));
   globalThis.window = {
-    location,
-    history: {replaceState: (_state, _title, url) => { location.href = new URL(url, location).href; }},
+    location: new URL('chrome-extension://test/pages/schedule.html'),
     sessionStorage: {
       getItem: (key) => session.get(key) ?? null,
       setItem: (key, value) => { session.set(key, value); },
@@ -127,14 +124,6 @@ test('generated results survive reload in the same tab and stay out of a fresh t
     assert.equal(element('.schedule-results').hidden, true);
     assert.equal(savedSchedule(), null);
   });
-});
-
-test('a legacy result fragment migrates into tab storage and disappears from the URL', async (t) => {
-  const groups = [{quarter: 'Autumn', courses: []}];
-  const {element} = await loadPlanner(t, groups, {}, {legacy: true});
-  assert.equal(element('.schedule-results').hidden, false);
-  assert.deepEqual(savedSchedule(), {groups, warnings: []});
-  assert.equal(window.location.hash, '');
 });
 
 test('the planner displays a generated result when the browser rejects the storage write', async (t) => {
