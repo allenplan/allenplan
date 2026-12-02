@@ -22,7 +22,8 @@ async function loadPopup(t, audit, url, {major = 'Computer Science', info} = {})
   const tab = {id: 42, active: true, url};
   const opened = [];
   const writes = [];
-  const removals = [];
+  const entries = {};
+  const created = [];
   let onUpdated;
   let onStorageChange;
   let nextMajorCheck;
@@ -43,12 +44,10 @@ async function loadPopup(t, audit, url, {major = 'Computer Science', info} = {})
           info = value.importedDarsInfo;
           onStorageChange({importedDars: {newValue: audit}}, 'local');
         },
-        remove: async (key) => {
-          removals.push(key);
-          audit = undefined;
-          info = undefined;
-          onStorageChange({importedDars: {}}, 'local');
-        },
+      },
+      session: {
+        get: async () => entries,
+        set: async (values) => Object.assign(entries, values),
       },
       onChanged: {addListener(callback) { onStorageChange = callback; }},
     },
@@ -58,7 +57,18 @@ async function loadPopup(t, audit, url, {major = 'Computer Science', info} = {})
     }},
     tabs: {
       query: async () => [tab],
-      create: async ({url}) => { opened.push(url); },
+      create: async ({url, active}) => {
+        if (url !== 'about:blank') opened.push(url);
+        const tab = {id: 50 + created.length, url, active};
+        created.push(tab);
+        return tab;
+      },
+      update: async (id, props) => {
+        const tab = created.find((tab) => tab.id === id);
+        Object.assign(tab, props);
+        if (props.url) opened.push(props.url);
+        return tab;
+      },
       onUpdated: {addListener(callback) { onUpdated = callback; }},
       onActivated: {addListener() {}},
     },
@@ -71,7 +81,7 @@ async function loadPopup(t, audit, url, {major = 'Computer Science', info} = {})
   await import(`../extension/scripts/popup.js?test=${popupInstance++}`);
   await new Promise((resolve) => setImmediate(resolve));
   return {
-    element, opened, writes, removals,
+    element, opened, writes, entries, created,
     async changeDegree(value) {
       major = value;
       await nextMajorCheck();
@@ -103,7 +113,7 @@ for (const [name, audit, url, buttons] of cases) {
       assert.equal(ui.element('import-dars').textContent,
           audit ? 'Reimport DARS' : 'Import DARS');
       assert.equal(ui.element('import-dars').disabled, false);
-      assert.equal(ui.element('audit-major').textContent, 'Computer Science audit · Opens planner');
+      assert.equal(ui.element('audit-major').textContent, 'Computer Science audit · Opens planner in a new tab');
     } else {
       assert.equal(ui.element(buttons[0]).className, 'primary');
       await ui.element(buttons[0]).click();
@@ -134,38 +144,56 @@ test('the saved-audit shortcut on DARS opens the planner without reimporting', a
   assert.equal(planner.textContent, 'Open planner');
 });
 
-test('reimport saves the audit and focuses an existing planner in another window', async (t) => {
-  const ui = await loadPopup(t, existingAudit, darsUrl);
-  const activeTabQuery = chrome.tabs.query;
-  chrome.tabs.query = async (query) => query.active ? activeTabQuery(query) : [
-    {id: 17}, {id: 18, url: plannerUrl + '#generated', windowId: 9},
-  ];
-  chrome.tabs.update = async (id, properties) => {
-    assert.equal(ui.writes.length, 1);
-    assert.equal(id, 18);
-    assert.deepEqual(properties, {active: true});
-    return {id, windowId: 9};
-  };
-  const focused = [];
-  chrome.windows = {update: async (id, properties) => { focused.push([id, properties]); }};
-  await ui.element('import-dars').click();
-  assert.deepEqual(focused, [[9, {focused: true}]]);
-  assert.deepEqual(ui.opened, []);
+test('Open planner focuses the most recently used tab for the saved import across windows', async (t) => {
+  const ui = await loadPopup(t, existingAudit, otherUrl, {info: {id: 'current'}});
+  chrome.tabs.query = async () => [10, 11, 12, 13].map((id) => ({id, url: plannerUrl}));
+  Object.assign(ui.entries, {
+    'plannerTab:10': {importId: 'previous', lastUsed: 500},
+    'plannerTab:11': {importId: 'current', lastUsed: 100},
+    'plannerTab:12': {importId: 'current', lastUsed: 300},
+  });
+  const activate = t.mock.method(chrome.tabs, 'update', async () => ({windowId: 9}));
+  chrome.windows = {update: t.mock.fn()};
+  await ui.element('open-planner').click();
+  assert.deepEqual(activate.mock.calls[0].arguments, [12, {active: true}]);
+  assert.deepEqual(chrome.windows.update.mock.calls[0].arguments, [9, {focused: true}]);
+  assert.deepEqual(ui.created, []);
+});
+
+test('the popup on an older planner offers the shortcut to the saved import', async (t) => {
+  const ui = await loadPopup(t, existingAudit, otherUrl, {info: {id: 'current'}});
+  ui.entries['plannerTab:42'] = {importId: 'previous', lastUsed: 500};
+  await ui.navigate(plannerUrl);
+  assert.deepEqual(ui.visible(), ['open-planner', 'open-dars', 'delete-imported-data']);
+  ui.entries['plannerTab:42'].importId = 'current';
+  await ui.navigate(plannerUrl);
+  assert.deepEqual(ui.visible(), ['open-dars', 'delete-imported-data']);
+});
+
+test('Open planner creates a tab when only a previous import is open', async (t) => {
+  const ui = await loadPopup(t, existingAudit, otherUrl, {info: {id: 'current'}});
+  chrome.tabs.query = async () => [{id: 10, url: plannerUrl}];
+  ui.entries['plannerTab:10'] = {importId: 'previous', lastUsed: 500};
+  await ui.element('open-planner').click();
+  assert.deepEqual(ui.opened, [plannerUrl]);
+  assert.equal(ui.entries['plannerTab:50'].snapshot.importedDarsInfo.id, 'current');
 });
 
 for (const previous of [null, existingAudit]) {
-  test(`${previous ? 'reimport' : 'first import'} saves before opening the empty planner`, async (t) => {
+  test(`${previous ? 'reimport' : 'first import'} opens a fresh planner with the exact imported audit`, async (t) => {
     const ui = await loadPopup(t, previous, darsUrl);
-    t.mock.method(chrome.tabs, 'create', async ({url}) => {
-      assert.equal(ui.writes.length, 1);
-      const [{importedDars, importedDarsInfo}] = ui.writes;
-      assert.deepEqual(importedDars, newAudit);
-      assert.equal(importedDarsInfo.major, 'Computer Science');
-      assert.equal(new Date(importedDarsInfo.importedAt).toISOString(), importedDarsInfo.importedAt);
-      ui.opened.push(url);
-    });
+    const queryActive = chrome.tabs.query;
+    chrome.tabs.query = (query) => query.active ? queryActive(query) : [{id: 12, url: plannerUrl}];
     await ui.element('import-dars').click();
+    assert.equal(ui.writes.length, 1);
+    const [{importedDars, importedDarsInfo}] = ui.writes;
+    assert.deepEqual(importedDars, newAudit);
+    assert.equal(importedDarsInfo.major, 'Computer Science');
+    assert.ok(importedDarsInfo.id);
+    assert.equal(new Date(importedDarsInfo.importedAt).toISOString(), importedDarsInfo.importedAt);
     assert.deepEqual(ui.opened, [plannerUrl]);
+    assert.deepEqual(ui.entries['plannerTab:50'].snapshot.importedDars, importedDars);
+    assert.deepEqual(ui.entries['plannerTab:50'].snapshot.importedDarsInfo, importedDarsInfo);
     assert.equal(ui.element('import-dars').textContent, 'Reimport DARS');
   });
 }
@@ -198,16 +226,28 @@ test('tab creation failure after import offers the planner without reimporting',
   assert.equal(ui.writes.length, 1);
 });
 
+test('a failed handoff removes the temporary tab and keeps the saved audit available', async (t) => {
+  const ui = await loadPopup(t, null, darsUrl);
+  chrome.storage.session.set = async () => { throw new Error('Storage unavailable'); };
+  chrome.tabs.remove = t.mock.fn();
+  await ui.element('import-dars').click();
+  assert.deepEqual(chrome.tabs.remove.mock.calls[0].arguments, [50]);
+  assert.match(ui.element('popup-status').textContent, /Audit saved/);
+  assert.ok(ui.visible().includes('open-planner'));
+});
+
 test('deletion permits retry on failure and updates the popup on success', async (t) => {
   const ui = await loadPopup(t, existingAudit, plannerUrl);
-  const remove = chrome.storage.local.remove;
-  chrome.storage.local.remove = async () => { throw new Error('Storage unavailable'); };
+  const set = chrome.storage.local.set;
+  chrome.storage.local.set = async () => { throw new Error('Storage unavailable'); };
   await ui.element('delete-imported-data').click();
   assert.match(ui.element('popup-status').textContent, /Unable to delete/);
   assert.ok(ui.visible().includes('delete-imported-data'));
-  chrome.storage.local.remove = remove;
+  chrome.storage.local.set = set;
   await ui.element('delete-imported-data').click();
-  assert.deepEqual(ui.removals, [['importedDars', 'importedDarsInfo']]);
+  assert.equal(ui.writes[0].importedDars, null);
+  assert.equal(ui.writes[0].importedDarsInfo, null);
+  assert.ok(ui.writes[0].auditDeletionId);
   assert.equal(ui.element('saved-audit').hidden, true);
   assert.deepEqual(ui.visible(), ['open-dars']);
   assert.match(ui.element('popup-status').textContent, /audit deleted/);

@@ -1,4 +1,5 @@
 import {groupSchedule, isImportedDars, parseDesiredCourses, scheduleQuarters} from './schedule.mjs';
+import {plannerTabKey, importId} from './planner-tabs.js';
 import {generateFromAudit} from './schedule-generation.js';
 
 const generateButton = document.querySelector('#generate-schedule');
@@ -62,7 +63,9 @@ function readPreferences() {
 async function savePreferences() {
   const save = ++latestSave;
   try {
-    await chrome.storage.local.set({[PREFERENCES_KEY]: readPreferences()});
+    const draft = readPreferences();
+    window.sessionStorage.setItem(PREFERENCES_KEY, JSON.stringify(draft));
+    await chrome.storage.local.set({[PREFERENCES_KEY]: draft});
     if (save === latestSave) preferencesStatus.hidden = true;
   } catch {
     if (save !== latestSave) return;
@@ -71,11 +74,17 @@ async function savePreferences() {
   }
 }
 
-/** Loads the saved draft over any options restored from a generated schedule. */
+/** Keeps this tab’s draft across reloads and seeds a new tab from the saved defaults. */
 async function restorePreferences() {
   try {
-    const saved = await chrome.storage.local.get(PREFERENCES_KEY);
-    applyPreferences(saved[PREFERENCES_KEY] ?? {});
+    const draft = window.sessionStorage.getItem(PREFERENCES_KEY);
+    if (draft) {
+      applyPreferences(JSON.parse(draft));
+    } else {
+      const saved = await chrome.storage.local.get(PREFERENCES_KEY);
+      applyPreferences(saved[PREFERENCES_KEY] ?? {});
+      window.sessionStorage.setItem(PREFERENCES_KEY, JSON.stringify(readPreferences()));
+    }
   } catch {
     preferencesStatus.textContent = 'Unable to load your saved preferences.';
     preferencesStatus.hidden = false;
@@ -399,29 +408,45 @@ function updateAvailability() {
       'Import your DARS degree audit through the AllenPlan popup to generate a schedule.';
 }
 
-/** Reads the extension's current import and stores it in this planner tab. */
-async function loadPlannerAudit(restoreResult = false) {
-  const change = ++auditChange;
-  auditAvailable = false;
-  auditLoadFailed = false;
-  discardTabValue(AUDIT_KEY);
-  updateAvailability();
+/** Restores this tab first, including when the browser duplicates it. */
+async function loadPlannerAudit() {
+  const change = auditChange;
   try {
-    const saved = await chrome.storage.local.get(['importedDars', 'importedDarsInfo']);
+    const tab = await chrome.tabs.getCurrent();
+    const key = plannerTabKey(tab.id);
+    const entry = (await chrome.storage.session.get(key))[key];
+    let snapshot = entry?.snapshot ?? JSON.parse(window.sessionStorage.getItem(AUDIT_KEY));
+    const saved = await chrome.storage.local.get(snapshot || entry ? 'auditDeletionId' :
+        ['importedDars', 'importedDarsInfo', 'auditDeletionId']);
     if (change !== auditChange) return;
-    if (isImportedDars(saved.importedDars)) {
-      window.sessionStorage.setItem(AUDIT_KEY, JSON.stringify(saved));
-      auditAvailable = true;
-      if (restoreResult) restoreSchedule(saved.importedDarsInfo?.importedAt ?? null);
-    } else {
+    // A directly opened planner can start with the current saved audit.
+    if (!snapshot && !entry) snapshot = saved;
+    // A suspended tab may have missed a deletion followed by another import.
+    const deleted = (snapshot?.auditDeletionId ?? null) !== (saved.auditDeletionId ?? null);
+    if (deleted || !isImportedDars(snapshot?.importedDars)) {
+      discardTabValue(AUDIT_KEY);
       clearSchedule();
+      await chrome.storage.session.set({[key]: {}});
+      return;
     }
+    window.sessionStorage.setItem(AUDIT_KEY, JSON.stringify(snapshot));
+    auditAvailable = true;
+    restoreSchedule(snapshot.importedDarsInfo?.importedAt ?? null);
+
+    const id = importId(snapshot.importedDarsInfo);
+    const recordUse = (lastUsed) => chrome.storage.session.set({[key]: {importId: id, lastUsed}});
+    const rememberUse = () => recordUse(Date.now());
+    window.addEventListener('focus', rememberUse);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') rememberUse();
+    });
+    // Replace the one-time handoff with just the information the popup needs.
+    await recordUse(document.hasFocus() ? Date.now() : entry?.lastUsed ?? 0);
   } catch {
     if (change !== auditChange) return;
-    auditAvailable = false;
-    auditLoadFailed = true;
+    auditLoadFailed = !auditAvailable;
   } finally {
-    if (change === auditChange) updateAvailability();
+    updateAvailability();
   }
 }
 
@@ -463,9 +488,14 @@ document.querySelector('#reset-preferences').addEventListener('click', () => {
   return savePreferences();
 });
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && (Object.hasOwn(changes, 'importedDars') || Object.hasOwn(changes, 'importedDarsInfo'))) {
+  if (area === 'local' && Object.hasOwn(changes, 'importedDars') &&
+      !isImportedDars(changes.importedDars.newValue)) {
+    ++auditChange;
+    auditAvailable = false;
+    auditLoadFailed = false;
+    discardTabValue(AUDIT_KEY);
     clearSchedule();
-    return loadPlannerAudit();
+    updateAvailability();
   }
 });
-loadPlannerAudit(true).then(restorePreferences);
+loadPlannerAudit().then(restorePreferences);
