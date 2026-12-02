@@ -70,11 +70,17 @@ Temporary Extensions > AllenPlan.
 To update the extension after making changes, go to the Extensions tab, select `AllenPlan` and press `Reload`.
 
 ## Usage
+### First use
 
 1. Select **Open DARS** on the Help page that opens on first install, or in the AllenPlan popup.
 2. Sign in to MyPlan if prompted. Select Computer Science, Computer Science: Data Science, or Computer Engineering and open the completed audit.
 3. With the audit open, click the AllenPlan extension icon and select **Import DARS**.
-4. In the planner that opens, choose your preferences and select **Generate schedule**.
+4. In the planner that opens, choose your preferences and select **Generate schedule**. **Currently, course quarter availability and meeting times are not checked**.
+5. Additional help is available by clicking the "Help" button in the top right of the extension popup.
+### Returning user
+- From the extension window, press "Open planner" to access the previously generated schedule if your DARS data was not deleted.
+- If your DARS audit has changed, refresh the audit, and press "Reimport DARS" in the extension popup.
+- Imported DARS data can be deleted by selecting "Delete imported audit" in the extension popup.
 
 ## Experiencing Bugs?
 
