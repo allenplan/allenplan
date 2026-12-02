@@ -106,6 +106,11 @@ main:has(.schedule-results[hidden]) {
   font-style: italic;
 }
 
+.quarter .instructor-rating {
+  color: var(--uw-purple);
+  white-space: nowrap;
+}
+
 .quarter .course-sections {
   display: grid;
   gap: 4px;

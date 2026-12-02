@@ -4,11 +4,14 @@
  * for later features such as RateMyProfessor lookups.
  *
  *   GET  /v1/offerings.json  offerings data (ETag, 304s, CORS *)
- *   GET  /v1/status          last refresh result, for debugging
+ *   GET  /v1/ratings.json    RateMyProfessors ratings by instructor (same caching)
+ *   GET  /v1/status          last refresh result of each job, for debugging
  *   POST /v1/refresh         run a refresh now (Authorization: Bearer $REFRESH_TOKEN);
- *                            add ?force=1 to ignore the page's ETag and re-parse
+ *                            add ?force=1 to ignore the page's ETag and re-parse,
+ *                            or ?target=ratings to refresh the ratings instead
  */
 
+import {RATINGS_KEY, RATINGS_STATUS_KEY} from './ratings-refresh.js';
 import {DATA_KEY, STATUS_KEY} from './refresh.js';
 
 const CORS = {
@@ -61,12 +64,52 @@ async function secretMatches(given, expected) {
 }
 
 /**
+ * Serves a stored JSON document with an ETag from its hash, 304s and CORS.
  * @param {!Request} request
- * @param {{OFFERINGS: !Object, REFRESH_TOKEN: (string|undefined)}} env
- * @param {{runRefresh: function(boolean): !Promise<!Object>}} actions
+ * @param {!Object} kv
+ * @param {string} key
  * @return {!Promise<!Response>}
  */
-export async function handleRequest(request, env, {runRefresh}) {
+async function serveStored(request, kv, key) {
+  const {value, metadata} = await kv.getWithMetadata(key, {type: 'text', cacheTtl: 3600});
+  if (value === null) return json({error: 'No data yet. The first refresh has not run.'}, 503);
+  const etag = `"${metadata.hash}"`;
+  const headers = {
+    ...CORS,
+    'ETag': etag,
+    'Cache-Control': 'public, max-age=3600',
+    'Content-Type': 'application/json; charset=utf-8',
+  };
+  if (etagMatches(request.headers.get('If-None-Match'), etag)) {
+    return new Response(null, {status: 304, headers});
+  }
+  return new Response(request.method === 'HEAD' ? null : value, {status: 200, headers});
+}
+
+/**
+ * @param {!Object} kv
+ * @param {string} statusKey
+ * @param {string} dataKey
+ * @return {!Promise<{lastRun: ?Object, stored: ?Object}>} Without the stored body.
+ */
+async function jobStatus(kv, statusKey, dataKey) {
+  const [lastRun, data] = await Promise.all([
+    kv.get(statusKey, {type: 'json'}),
+    kv.getWithMetadata(dataKey, {type: 'stream'}),
+  ]);
+  await data.value?.cancel();
+  const {etag, lastModified, ...stored} = data.metadata ?? {};
+  return {lastRun, stored: data.metadata ? stored : null};
+}
+
+/**
+ * @param {!Request} request
+ * @param {{OFFERINGS: !Object, REFRESH_TOKEN: (string|undefined)}} env
+ * @param {{runRefresh: function(boolean): !Promise<!Object>,
+ *     runRatingsRefresh: (function(): !Promise<!Object>|undefined)}} actions
+ * @return {!Promise<!Response>}
+ */
+export async function handleRequest(request, env, {runRefresh, runRatingsRefresh}) {
   const {pathname, searchParams} = new URL(request.url);
   const {method} = request;
 
@@ -82,32 +125,16 @@ export async function handleRequest(request, env, {runRefresh}) {
     });
   }
 
-  if (pathname === '/v1/offerings.json' && (method === 'GET' || method === 'HEAD')) {
-    const {value, metadata} =
-        await env.OFFERINGS.getWithMetadata(DATA_KEY, {type: 'text', cacheTtl: 3600});
-    if (value === null) return json({error: 'No data yet. The first refresh has not run.'}, 503);
-    const etag = `"${metadata.hash}"`;
-    const headers = {
-      ...CORS,
-      'ETag': etag,
-      'Cache-Control': 'public, max-age=3600',
-      'Content-Type': 'application/json; charset=utf-8',
-    };
-    if (etagMatches(request.headers.get('If-None-Match'), etag)) {
-      return new Response(null, {status: 304, headers});
-    }
-    return new Response(method === 'HEAD' ? null : value, {status: 200, headers});
-  }
+  const readable = method === 'GET' || method === 'HEAD';
+  if (pathname === '/v1/offerings.json' && readable) return serveStored(request, env.OFFERINGS, DATA_KEY);
+  if (pathname === '/v1/ratings.json' && readable) return serveStored(request, env.OFFERINGS, RATINGS_KEY);
 
   if (pathname === '/v1/status' && method === 'GET') {
-    const [status, data] = await Promise.all([
-      env.OFFERINGS.get(STATUS_KEY, {type: 'json'}),
-      env.OFFERINGS.getWithMetadata(DATA_KEY, {type: 'stream'}),
+    const [offerings, ratings] = await Promise.all([
+      jobStatus(env.OFFERINGS, STATUS_KEY, DATA_KEY),
+      jobStatus(env.OFFERINGS, RATINGS_STATUS_KEY, RATINGS_KEY),
     ]);
-    await data.value?.cancel();
-    const {etag, lastModified, ...stored} = data.metadata ?? {};
-    return json({lastRun: status, stored: data.metadata ? stored : null}, 200,
-        {'Cache-Control': 'no-store'});
+    return json({...offerings, ratings}, 200, {'Cache-Control': 'no-store'});
   }
 
   if (pathname === '/v1/refresh' && method === 'POST') {
@@ -115,6 +142,11 @@ export async function handleRequest(request, env, {runRefresh}) {
         !(await secretMatches(request.headers.get('Authorization'), `Bearer ${env.REFRESH_TOKEN}`))) {
       return json({error: 'Unauthorized'}, 401);
     }
+    const target = searchParams.get('target') ?? 'offerings';
+    if (target === 'ratings' && runRatingsRefresh) {
+      return json(await runRatingsRefresh(), 200, {'Cache-Control': 'no-store'});
+    }
+    if (target !== 'offerings') return json({error: `Unknown refresh target "${target}"`}, 400);
     return json(await runRefresh(searchParams.get('force') === '1'), 200, {'Cache-Control': 'no-store'});
   }
 

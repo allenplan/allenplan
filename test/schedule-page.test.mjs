@@ -199,7 +199,8 @@ test('the planner saves the opening audit and generates from the tab copy', asyn
   const fetch = t.mock.method(globalThis, 'fetch');
   element('#desired-courses').value = 'CSE 401';
   await element('#generate-schedule').listeners.click();
-  assert.ok(get.mock.calls.every(({arguments: [key]}) => key === 'offerings'));
+  // Generation reads only the cached offerings and ratings, never the saved audit.
+  assert.ok(get.mock.calls.every(({arguments: [key]}) => ['offerings', 'instructorRatings'].includes(key)));
   assert.ok(fetch.mock.calls.some(({arguments: [path]}) => path === 'data/uw_ce_core_courses.json'));
   assert.equal(savedSchedule().groups[0].courses[0].code, 'CSE 401');
   assert.equal(savedSchedule().auditImportedAt, info.importedAt);
@@ -650,16 +651,19 @@ test('Data Science major loads uw_csed catalogs and prioritizes DS fundamentals 
   assert.equal(groups[2].courses[0].code, 'CSE 403');
 });
 
-test('opening the planner refreshes course offerings in the background', async (t) => {
-  // Every planner in this file shares one offerings.js, which joins a refresh already in flight
-  // instead of starting another. Let any refresh left over from an earlier test finish first.
-  // With chrome.* torn down by that test, this call fails before it can make a request.
+test('opening the planner refreshes offerings and ratings in the background', async (t) => {
+  // Every planner in this file shares one offerings.js and ratings.js, which join a refresh already
+  // in flight instead of starting another. Let any refresh left over from an earlier test finish
+  // first. With chrome.* torn down by that test, these calls fail before they can make a request.
   t.mock.method(console, 'warn', () => {});
   const {refreshOfferings} = await import('../extension/scripts/offerings.js');
-  await refreshOfferings();
+  const {refreshRatings} = await import('../extension/scripts/ratings.js');
+  await Promise.all([refreshOfferings(), refreshRatings()]);
   const {requests} = await loadPlanner(t);
-  assert.deepEqual(requests.filter((url) => url.startsWith('https://')),
-      ['https://allenplan-offerings.baden-schroeder.workers.dev/v1/offerings.json']);
+  assert.deepEqual(requests.filter((url) => url.startsWith('https://')).sort(), [
+    'https://allenplan-offerings.baden-schroeder.workers.dev/v1/offerings.json',
+    'https://allenplan-offerings.baden-schroeder.workers.dev/v1/ratings.json',
+  ]);
 });
 
 test('generated results show when and by whom each course is taught', async (t) => {
@@ -703,4 +707,47 @@ test('saved results without offerings still render', async (t) => {
   });
   const item = element('#schedule-quarters').children[0].children[1].children[0];
   assert.deepEqual(item.children.map((child) => child.textContent), ['CSE 401 — Compilers', '4 credits']);
+});
+
+/** All text in a test element, including its children (the test DOM doesn't compute it). */
+function allText(element) {
+  return element.textContent + element.children.map(allText).join('');
+}
+
+test('instructor ratings link to RateMyProfessors and add the credit line', async (t) => {
+  const {element} = await loadPlanner(t);
+  element('#desired-courses').value = 'CSE 401, CSE 403';
+  const course = (code) => ({code, title: code, credits_min: 4, credits_max: 4, prerequisite_courses: []});
+  const offerings = {schemaVersion: 1, year: '2026-2027', courses: [
+    {code: 'CSE 401', quarters: {Autumn: {status: 'offered', instructors: ['Ada', 'Ben'], sections: 2}}},
+    {code: 'CSE 403', quarters: {Autumn: {status: 'offered', instructors: ['Cy'], sections: 1}}},
+  ]};
+  const ratings = {schemaVersion: 1, source: 'RateMyProfessors', instructors: {
+    Ada: {name: 'Ada Lovelace', rmpId: 11, rating: 4.25, count: 12},
+    Ben: {name: 'Ben New', rmpId: 12, rating: 0, count: 0},
+  }};
+  // Ratings are only ever read from the cache, so put them there first.
+  await chrome.storage.local.set({instructorRatings: {data: ratings, etag: null, fetchedAt: Date.now()}});
+  globalThis.fetch = async (path) => {
+    if (path.startsWith('https://')) return new Response(null, {status: 503});
+    const body = path === 'data/uw_cse_offerings.json' ? offerings :
+      path === 'data/uw_cse_courses.json' ? [course('CSE 401'), course('CSE 403')] : [];
+    return {ok: true, json: async () => body};
+  };
+  await element('#generate-schedule').listeners.click();
+
+  const rows = element('#schedule-quarters').children[0].children[1].children;
+  const note = (row) => row.children.find((child) => /\boffering\b/.test(child.className));
+  const rated = note(rows.find((row) => /CSE 401/.test(row.children[0].textContent)));
+  assert.equal(allText(rated), 'Instructors: Ada ★ 4.3 (12 ratings), Ben no ratings yet');
+  const links = rated.children.filter((child) => child.tagName === 'a');
+  assert.deepEqual(links.map(({href, target, rel, title}) => ({href, target, rel, title})), [
+    {href: 'https://www.ratemyprofessors.com/professor/11', target: '_blank',
+      rel: 'noopener noreferrer', title: 'Ada Lovelace on RateMyProfessors'},
+    {href: 'https://www.ratemyprofessors.com/professor/12', target: '_blank',
+      rel: 'noopener noreferrer', title: 'Ben New on RateMyProfessors'},
+  ]);
+  const unrated = note(rows.find((row) => /CSE 403/.test(row.children[0].textContent)));
+  assert.equal(unrated.textContent, 'Instructor: Cy');
+  assert.equal(element('#ratings-attribution').hidden, false);
 });

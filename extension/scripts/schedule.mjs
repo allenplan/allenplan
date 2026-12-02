@@ -4,6 +4,7 @@ import {
 } from './schedule-calculator.js';
 import {courseCode, resolveRequirements} from './requirement-resolver.js';
 import {OfferingIndex, parseQuarter} from './offering-index.js';
+import {cleanRating} from './ratings.js';
 
 const QUARTERS = ['Autumn', 'Winter', 'Spring'];
 
@@ -273,13 +274,22 @@ function unpublishedQuarterWarnings(quarters, offerings) {
  */
 function displayOffering(offering) {
   switch (offering?.status) {
-    case 'offered':
+    case 'offered': {
+      const instructors = Array.isArray(offering.instructors) ?
+        offering.instructors.filter((name) => typeof name === 'string' && name.trim())
+            .map((name) => name.trim()) : [];
+      const ratings = {};
+      for (const name of instructors) {
+        const rating = offering.ratings && Object.hasOwn(offering.ratings, name) ?
+          cleanRating(offering.ratings[name]) : null;
+        if (rating) ratings[name] = rating;
+      }
       return {
         status: 'offered',
-        instructors: Array.isArray(offering.instructors) ?
-          offering.instructors.filter((name) => typeof name === 'string' && name.trim())
-              .map((name) => name.trim()) : [],
+        instructors,
+        ...(Object.keys(ratings).length ? {ratings} : {}),
       };
+    }
     case 'joint':
       return {status: 'joint', department: String(offering.department ?? '').trim()};
     case 'maybe':

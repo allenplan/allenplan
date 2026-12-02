@@ -2,6 +2,7 @@ import {groupSchedule, isImportedDars, parseDesiredCourses, scheduleQuarters} fr
 import {createPlannerCopy, importId, plannerCopyKey, plannerTabKey} from './planner-tabs.js';
 import {generateFromAudit} from './schedule-generation.js';
 import {refreshOfferings} from './offerings.js';
+import {profileUrl, refreshRatings} from './ratings.js';
 
 const generateButton = document.querySelector('#generate-schedule');
 const duplicateButton = document.querySelector('#duplicate-planner');
@@ -270,6 +271,42 @@ function offeringText(offering) {
   }
 }
 
+/**
+ * @param {string} tag
+ * @param {string} className
+ * @param {string} text
+ * @return {!Element}
+ */
+function textElement(tag, className, text) {
+  const element = document.createElement(tag);
+  element.className = className;
+  element.textContent = text;
+  return element;
+}
+
+/**
+ * Shows instructors with a link to each one's RateMyProfessors rating.
+ * @param {!Element} note The course row's offering element.
+ * @param {!Array<string>} names Instructors.
+ * @param {!Object<string, !Object>} ratings Ratings by instructor name.
+ */
+function fillRatedInstructors(note, names, ratings) {
+  note.append(textElement('span', 'offering-label', `${names.length === 1 ? 'Instructor' : 'Instructors'}: `));
+  names.forEach((name, index) => {
+    if (index > 0) note.append(textElement('span', 'offering-separator', ', '));
+    note.append(textElement('span', 'instructor-name', name));
+    const rating = ratings[name];
+    if (!rating) return;
+    const link = textElement('a', 'instructor-rating', rating.count === 0 ? 'no ratings yet' :
+        `★ ${rating.rating.toFixed(1)} (${rating.count} rating${rating.count === 1 ? '' : 's'})`);
+    link.href = profileUrl(rating.rmpId);
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.title = `${rating.name || name} on RateMyProfessors`;
+    note.append(textElement('span', 'offering-separator', ' '), link);
+  });
+}
+
 /** Fills a course row with its credits, requirement note, or assigned sections. */
 function createCourseRow(course, quarterHasTimes) {
   const item = cloneTemplate('course-row-template');
@@ -290,7 +327,10 @@ function createCourseRow(course, quarterHasTimes) {
   }
   const note = item.querySelector('.offering');
   const offering = offeringText(course.offering);
-  if (offering) {
+  const ratings = course.offering?.ratings;
+  if (ratings && course.offering.instructors?.length) {
+    fillRatedInstructors(note, course.offering.instructors, ratings);
+  } else if (offering) {
     note.textContent = offering;
     if (course.offering.status === 'maybe') note.classList.add('unconfirmed');
   } else {
@@ -345,6 +385,8 @@ function renderSchedule({groups, warnings}) {
     }
     container.append(section);
   }
+  document.querySelector('#ratings-attribution').hidden = !groups.some(({courses}) =>
+    courses.some((course) => course.offering?.ratings));
   scheduleGenerated = true;
 }
 
@@ -403,6 +445,7 @@ function clearSchedule() {
   const weekly = document.querySelector('#schedule-weekly');
   weekly.hidden = true;
   weekly.replaceChildren();
+  document.querySelector('#ratings-attribution').hidden = true;
   const notice = document.querySelector('#schedule-warnings');
   notice.hidden = true;
   notice.replaceChildren();
@@ -552,6 +595,8 @@ document.querySelector('#reset-preferences').addEventListener('click', () => {
   return savePreferences();
 });
 initializePlanner();
-// Keeps the cached course offerings current (at most one request a day). This
-// runs in the background and never blocks generating a schedule.
+// Keeps the cached course offerings and instructor ratings current (at most one
+// request each a day). This runs in the background and never blocks generating
+// a schedule.
 refreshOfferings();
+refreshRatings();

@@ -170,6 +170,7 @@ test('GET /v1/status reports the last run without the stored body', async () => 
   const {env} = await seededEnv();
   env.OFFERINGS.getWithMetadata = async (key) => {
     const entry = env.OFFERINGS.store.get(key);
+    if (!entry) return {value: null, metadata: null};
     return {value: new Response(entry.value).body, metadata: entry.metadata};
   };
   const body = await (await handleRequest(request('/v1/status'), env, noRefresh)).json();

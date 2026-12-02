@@ -2,14 +2,28 @@
 
 A Cloudflare Worker that scrapes the
 [CSE teaching schedule](https://courses.cs.washington.edu/courses/cse000/time-sched/teaching2026-2027.html)
-once a day and serves the undergrad (100–499) offerings as JSON. It runs separately from the
-extension, so generating a schedule never triggers a scrape.
+once a day and serves the undergrad (100–499) offerings as JSON. Once a week it also looks up
+the instructors' [RateMyProfessors](https://www.ratemyprofessors.com/) ratings (used with RMP's
+written permission). It runs separately from the extension, so generating a schedule never
+triggers a scrape.
 
 | Route | What it does |
 |---|---|
 | `GET /v1/offerings.json` | Offerings data. `ETag`, 304s, `Access-Control-Allow-Origin: *` |
-| `GET /v1/status` | Last refresh result (`updated` / `unchanged` / `not-modified` / `error`) |
-| `POST /v1/refresh` | Runs a refresh now. Needs `Authorization: Bearer $REFRESH_TOKEN`. Add `?force=1` to re-parse even if the page is unchanged |
+| `GET /v1/ratings.json` | Instructor ratings (rating and count) keyed by teaching-schedule name. Same caching |
+| `GET /v1/status` | Last refresh result of each job (`updated` / `unchanged` / `not-modified` / `error`). `ratings.lastRun` lists unmatched and ambiguous instructors |
+| `POST /v1/refresh` | Runs a refresh now. Needs `Authorization: Bearer $REFRESH_TOKEN`. Add `?force=1` to re-parse even if the page is unchanged, or `?target=ratings` to refresh ratings |
+
+## Instructor ratings
+- **Weekly cron** (Mondays 14:00 UTC) reads the instructor names from the stored offerings, lists
+  UW teachers in six RMP departments (6 requests), and matches the names.
+- **Matching** is automatic only when exactly one person fits the surname (and initial, if any),
+  checking Computer Science and Computer Engineering first, then Engineering, Electrical
+  Engineering, Information Science and HCDE. Shared surnames are left unmatched rather than
+  guessed.
+- **Reviewed overrides** go in `src/instructor-overrides.js` (schedule name → RMP ID, or `null`
+  for "no RMP profile"). `/v1/status` shows what still needs a decision.
+- Ratings are display-only in the extension; they never affect scheduling.
 
 ## How it keeps costs low
 - **Conditional GET.** The page's `ETag`/`Last-Modified` are stored with the data. On a normal

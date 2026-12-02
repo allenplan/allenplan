@@ -2,9 +2,10 @@ name = "allenplan-offerings"
 main = "src/index.js"
 compatibility_date = "2026-11-20"
 
-# Daily at 13:00 UTC (5 AM PST / 6 AM PDT).
+# Offerings: daily at 13:00 UTC (5 AM PST / 6 AM PDT).
+# Ratings: Mondays at 14:00 UTC. Must match RATINGS_CRON in src/ratings-refresh.js.
 [triggers]
-crons = ["0 13 * * *"]
+crons = ["0 13 * * *", "0 14 * * 1"]
 
 # Created with: npx wrangler kv namespace create OFFERINGS
 # (`wrangler dev` uses a local simulation, not this namespace.)
