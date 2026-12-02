@@ -146,26 +146,27 @@ function formatMeetingSummary(meetings) {
   }).join(', ');
 }
 
+/** Clones the root element of a schedule template. */
+function cloneTemplate(id) {
+  return document.getElementById(id).content.firstElementChild.cloneNode(true);
+}
+
 /** Renders assigned lecture and quiz section times for a course card item. */
 function createCourseSectionsList(sections) {
   const list = document.createElement('ul');
   list.className = 'course-sections';
   for (const sec of sections) {
     if (!sec || typeof sec !== 'object') continue;
-    const item = document.createElement('li');
-    if (String(sec.type ?? '').toLowerCase() === 'quiz') item.className = 'section-quiz';
-    const badge = document.createElement('span');
-    badge.className = 'section-badge';
-    badge.textContent = [formatSectionType(sec.type), sec.section].filter(Boolean).join(' ');
-    const time = document.createElement('span');
-    time.className = 'section-time';
-    time.textContent = formatMeetingSummary(sec.meetings);
-    item.append(badge, time);
+    const item = cloneTemplate('course-section-template');
+    if (String(sec.type ?? '').toLowerCase() === 'quiz') item.classList.add('section-quiz');
+    item.querySelector('.section-badge').textContent =
+        [formatSectionType(sec.type), sec.section].filter(Boolean).join(' ');
+    item.querySelector('.section-time').textContent = formatMeetingSummary(sec.meetings);
+    const sln = item.querySelector('.section-sln');
     if (sec.sln) {
-      const sln = document.createElement('span');
-      sln.className = 'section-sln';
       sln.textContent = `SLN ${sec.sln}`;
-      item.append(sln);
+    } else {
+      sln.remove();
     }
     list.append(item);
   }
@@ -211,58 +212,62 @@ function renderWeeklySchedules(groups) {
   for (const group of groups) {
     const meetings = collectWeeklyMeetings(group.courses, group.weeklySchedule);
     if (meetings.length === 0) continue;
-    const card = document.createElement('section');
-    card.className = 'card weekly-schedule-card';
-    const heading = document.createElement('h3');
-    heading.textContent = `${group.quarter} weekly schedule`;
-    const hint = document.createElement('p');
-    hint.className = 'hint';
-    hint.textContent = 'Assigned lecture and quiz meeting times with no overlaps.';
-    const grid = document.createElement('div');
+    const card = cloneTemplate('weekly-schedule-template');
+    card.querySelector('h3').textContent = `${group.quarter} weekly schedule`;
+    const grid = card.querySelector('.weekly-grid');
     const hasWeekend = meetings.some((m) => m.day === 'Sa' || m.day === 'Su');
     const visibleDays = hasWeekend ? WEEKDAY_NAMES : WEEKDAY_NAMES.slice(0, 5);
-    grid.className = hasWeekend ? 'weekly-grid weekly-grid-weekend' : 'weekly-grid';
+    if (hasWeekend) grid.classList.add('weekly-grid-weekend');
     for (const [dayCode, dayName] of visibleDays) {
-      const dayColumn = document.createElement('div');
-      dayColumn.className = 'weekly-day';
-      const dayHeading = document.createElement('h4');
-      dayHeading.textContent = dayName;
-      dayColumn.append(dayHeading);
+      const dayColumn = cloneTemplate('weekly-day-template');
+      dayColumn.querySelector('h4').textContent = dayName;
       const dayMeetings = meetings.filter((m) => m.day === dayCode);
+      const list = dayColumn.querySelector('.weekly-list');
       if (dayMeetings.length === 0) {
-        const empty = document.createElement('p');
-        empty.className = 'weekly-empty';
-        empty.textContent = 'No scheduled classes';
-        dayColumn.append(empty);
+        list.remove();
       } else {
-        const list = document.createElement('ul');
-        list.className = 'weekly-list';
+        dayColumn.querySelector('.weekly-empty').remove();
         for (const meeting of dayMeetings) {
-          const item = document.createElement('li');
-          item.className = String(meeting.type).toLowerCase() === 'quiz' ?
-              'weekly-item weekly-quiz' : 'weekly-item';
-          const time = document.createElement('span');
-          time.className = 'weekly-time';
-          time.textContent = formatTimeRange(meeting.start_time, meeting.end_time);
-          const code = document.createElement('strong');
-          code.className = 'weekly-course';
-          code.textContent = meeting.code || 'Course';
-          const meta = document.createElement('small');
-          meta.className = 'weekly-meta';
+          const item = cloneTemplate('weekly-meeting-template');
+          if (String(meeting.type).toLowerCase() === 'quiz') item.classList.add('weekly-quiz');
+          item.querySelector('.weekly-time').textContent = formatTimeRange(meeting.start_time, meeting.end_time);
+          item.querySelector('.weekly-course').textContent = meeting.code || 'Course';
           const sectionLabel = [formatSectionType(meeting.type), meeting.section].filter(Boolean).join(' ');
-          meta.textContent = [sectionLabel, meeting.sln ? `SLN ${meeting.sln}` : '']
+          item.querySelector('.weekly-meta').textContent = [sectionLabel, meeting.sln ? `SLN ${meeting.sln}` : '']
               .filter(Boolean).join(' · ');
-          item.append(time, code, meta);
           list.append(item);
         }
-        dayColumn.append(list);
       }
       grid.append(dayColumn);
     }
-    card.append(heading, hint, grid);
     weekly.append(card);
   }
   weekly.hidden = weekly.children.length === 0;
+}
+
+/** Fills a course row with its credits, requirement note, or assigned sections. */
+function createCourseRow(course, quarterHasTimes) {
+  const item = cloneTemplate('course-row-template');
+  item.querySelector('strong').textContent = [course.code, course.title].filter(Boolean).join(' — ') ||
+      'Untitled course';
+  const explanation = item.querySelector('.gen-ed-explanation');
+  if (course.isPlaceholder) {
+    item.classList.add('gen-ed-template');
+    explanation.textContent = `Gen-ed template (${course.type}). Choose a course that fulfills this requirement.`;
+  } else {
+    explanation.remove();
+  }
+  const credits = item.querySelector('.course-credits');
+  if (course.credits === '') {
+    credits.remove();
+  } else {
+    credits.textContent = `${course.credits} credits`;
+  }
+  const sections = course.isPlaceholder ? [] : course.sections;
+  const hasSections = Array.isArray(sections) && sections.length > 0;
+  if (course.isPlaceholder || hasSections || !quarterHasTimes) item.querySelector('.no-times').remove();
+  if (hasSections) item.append(createCourseSectionsList(sections));
+  return item;
 }
 
 /** Renders a generated schedule. */
@@ -294,49 +299,18 @@ function renderSchedule({groups, warnings}) {
       'No courses scheduled. Check your course limit and remaining requirements in the supported catalog.';
   container.replaceChildren();
   for (const {quarter, courses} of groups) {
-    const section = document.createElement('section');
-    section.className = 'card quarter';
-    const heading = document.createElement('h3');
-    heading.textContent = quarter;
-    section.append(heading);
+    const section = cloneTemplate('quarter-card-template');
+    section.querySelector('h3').textContent = quarter;
+    const list = section.querySelector('ul');
     if (courses.length === 0) {
-      const empty = document.createElement('p');
-      empty.textContent = 'No courses recommended yet.';
-      section.append(empty);
+      list.remove();
     } else {
+      section.querySelector('p').remove();
       const quarterHasTimes = courses.some(
           (course) => Array.isArray(course.sections) && course.sections.length > 0);
-      const list = document.createElement('ul');
       for (const course of courses) {
-        const item = document.createElement('li');
-        if (course.isPlaceholder) item.className = 'gen-ed-template';
-        const name = document.createElement('strong');
-        name.textContent = [course.code, course.title].filter(Boolean).join(' — ') ||
-            'Untitled course';
-        item.append(name);
-        if (course.isPlaceholder) {
-          const explanation = document.createElement('small');
-          explanation.textContent = `Gen-ed template (${course.type}). Choose a course that fulfills this requirement.`;
-          item.append(explanation);
-        }
-        if (course.credits !== '') {
-          const credits = document.createElement('small');
-          credits.textContent = `${course.credits} credits`;
-          item.append(credits);
-        }
-        if (!course.isPlaceholder) {
-          if (Array.isArray(course.sections) && course.sections.length) {
-            item.append(createCourseSectionsList(course.sections));
-          } else if (quarterHasTimes) {
-            const noTimes = document.createElement('small');
-            noTimes.className = 'no-times';
-            noTimes.textContent = 'Meeting times not available';
-            item.append(noTimes);
-          }
-        }
-        list.append(item);
+        list.append(createCourseRow(course, quarterHasTimes));
       }
-      section.append(list);
     }
     container.append(section);
   }

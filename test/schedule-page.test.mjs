@@ -5,6 +5,61 @@ import test from 'node:test';
 let plannerInstance = 0;
 const scheduleKey = 'generatedSchedule';
 const auditKey = 'plannerAudit';
+const plannerHtml = await fs.readFile(new URL('../extension/pages/schedule.html', import.meta.url), 'utf8');
+const templateMarkup = new Map([...plannerHtml.matchAll(/<template id="([^"]+)">([\s\S]*?)<\/template>/g)]
+    .map(([, id, markup]) => [id, markup]));
+
+function node(tagName = '', className = '') {
+  const element = {
+    tagName, className, children: [], listeners: {}, value: '', hidden: false, textContent: '',
+    append(...children) {
+      this.children.push(...children);
+      for (const child of children) child.parentElement = this;
+    },
+    replaceChildren(...children) {
+      this.children = [];
+      this.append(...children);
+    },
+    remove() {
+      const siblings = this.parentElement.children;
+      siblings.splice(siblings.indexOf(this), 1);
+    },
+    querySelector(selector) {
+      for (const child of this.children) {
+        const matches = selector.startsWith('.') ?
+          child.className.split(' ').includes(selector.slice(1)) : child.tagName === selector;
+        if (matches) return child;
+        const descendant = child.querySelector(selector);
+        if (descendant) return descendant;
+      }
+      return null;
+    },
+    addEventListener(name, handler) { this.listeners[name] = handler; },
+  };
+  element.classList = {add: (name) => { element.className = [element.className, name].filter(Boolean).join(' '); }};
+  return element;
+}
+
+/** Builds a test instance from the planner's templates, which contain paired tags, classes, and plain text. */
+function readTemplate(markup) {
+  const root = node();
+  const parents = [root];
+  for (const [, close, tag, className, text] of markup.matchAll(/<(\/?)([a-z0-9]+)(?: class="([^"]+)")?>|([^<>]+)/g)) {
+    const parent = parents.at(-1);
+    if (close) {
+      assert.equal(parents.pop().tagName, tag);
+    } else if (tag) {
+      const child = node(tag, className);
+      parent.append(child);
+      parents.push(child);
+    } else {
+      parent.textContent += text.trim();
+    }
+  }
+  assert.equal(parents.length, 1);
+  assert.equal(root.children.length, 1);
+  return root.children[0];
+}
 
 function savedSchedule() {
   return JSON.parse(window.sessionStorage.getItem(scheduleKey));
@@ -22,12 +77,6 @@ async function loadPlanner(t, initial, storage = {}, {
       else delete globalThis[name];
     }
   });
-  const node = () => ({
-    children: [], listeners: {}, value: '', hidden: false, textContent: '',
-    append(...children) { this.children.push(...children); },
-    replaceChildren(...children) { this.children = children; },
-    addEventListener(name, handler) { this.listeners[name] = handler; },
-  });
   const elements = new Map();
   const element = (selector) => {
     if (!elements.has(selector)) {
@@ -41,6 +90,8 @@ async function loadPlanner(t, initial, storage = {}, {
   const listeners = {};
   globalThis.document = {
     querySelector: element, createElement: node, hasFocus: () => true,
+    getElementById: (id) => templateMarkup.has(id) ?
+      {content: {firstElementChild: {cloneNode: () => readTemplate(templateMarkup.get(id))}}} : null,
     addEventListener: (name, cb) => { listeners[name] = cb; },
   };
   if (initial) session.set(scheduleKey, JSON.stringify({warnings: [], auditImportedAt: null, ...initial}));
@@ -430,6 +481,57 @@ test('a planner for a writing requirement renders its gen-ed template', async (t
   assert.match(template.children[1].textContent, /Choose a course/);
   assert.equal(template.children[2].textContent, '2 credits');
   assert.match(element('#schedule-status').textContent, /Includes 1 gen-ed template/);
+});
+
+test('schedule templates render section times, weekend meetings, and empty states', async (t) => {
+  const {element} = await loadPlanner(t, {
+    groups: [
+      {quarter: 'Winter 2027', courses: [
+        {
+          code: 'CSE 401',
+          title: 'Compilers <lab>',
+          credits: '4',
+          sections: [
+            {type: 'lecture', section: 'A', sln: '12345',
+              meetings: [{days: ['M'], start_time: '09:00', end_time: '09:50'}]},
+            {type: 'quiz', section: 'AA',
+              meetings: [{days: ['Sa'], start_time: '11:30', end_time: '12:20'}]},
+          ],
+        },
+        {code: 'CSE 421', credits: ''},
+      ]},
+      {quarter: 'Spring 2027', courses: []},
+    ],
+  });
+  const [winter, spring] = element('#schedule-quarters').children;
+  const [timed, untimed] = winter.querySelector('ul').children;
+  assert.equal(winter.querySelector('h3').textContent, 'Winter 2027');
+  assert.equal(spring.querySelector('p').textContent, 'No courses recommended yet.');
+  assert.equal(spring.querySelector('ul'), null);
+  assert.equal(timed.querySelector('strong').textContent, 'CSE 401 — Compilers <lab>');
+  assert.equal(timed.querySelector('.gen-ed-explanation'), null);
+  assert.equal(untimed.querySelector('.course-credits'), null);
+  assert.equal(untimed.querySelector('.no-times').textContent, 'Meeting times not available');
+
+  const [lecture, quiz] = timed.querySelector('.course-sections').children;
+  assert.equal(lecture.querySelector('.section-time').textContent, 'M 9:00–9:50 AM');
+  assert.equal(lecture.querySelector('.section-sln').textContent, 'SLN 12345');
+  assert.equal(quiz.className, 'section-quiz');
+  assert.equal(quiz.querySelector('.section-sln'), null);
+
+  const weekly = element('#schedule-weekly');
+  assert.equal(weekly.hidden, false);
+  assert.equal(weekly.children.length, 1);
+  const grid = weekly.querySelector('.weekly-grid-weekend');
+  assert.equal(grid.children.length, 7);
+  assert.equal(grid.children[1].querySelector('.weekly-empty').textContent, 'No scheduled classes');
+  const saturday = grid.children[5];
+  assert.equal(saturday.querySelector('h4').textContent, 'Saturday');
+  assert.equal(saturday.querySelector('.weekly-empty'), null);
+  assert.equal(saturday.querySelector('.weekly-quiz').querySelector('.weekly-time').textContent,
+      '11:30 AM–12:20 PM');
+  assert.equal(grid.querySelector('.weekly-course').textContent, 'CSE 401');
+  assert.equal(grid.querySelector('.weekly-meta').textContent, 'Lecture A · SLN 12345');
 });
 
 test('a saved result from a different audit opens with preferences and no stale schedule', async (t) => {
