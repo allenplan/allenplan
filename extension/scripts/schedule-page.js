@@ -11,6 +11,16 @@ const desiredCourses = document.querySelector('#desired-courses');
 const startQuarter = document.querySelector('#start-quarter');
 const startYear = document.querySelector('#start-year');
 const PREFERENCES_KEY = 'schedulePreferences';
+const WEEKDAY_NAMES = [
+  ['M', 'Monday'],
+  ['T', 'Tuesday'],
+  ['W', 'Wednesday'],
+  ['Th', 'Thursday'],
+  ['F', 'Friday'],
+  ['Sa', 'Saturday'],
+  ['Su', 'Sunday'],
+];
+const WEEKDAY_ORDER = new Map(WEEKDAY_NAMES.map(([code], index) => [code, index]));
 let generating = false;
 let auditAvailable = false;
 let auditLoadFailed = false;
@@ -74,6 +84,170 @@ async function restorePreferences() {
   }
 }
 
+/** Parses a 24-hour HH:MM string into 12-hour clock parts, or returns null. */
+function parseClockTime(value) {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(String(value ?? '').trim());
+  if (!match) return null;
+  const hour24 = Number(match[1]);
+  const minute = match[2];
+  if (hour24 < 0 || hour24 > 23 || Number(minute) > 59) return null;
+  return {
+    hour12: hour24 % 12 || 12,
+    minute,
+    period: hour24 < 12 ? 'AM' : 'PM',
+  };
+}
+
+/** Formats a start/end time range into 12-hour clock text. */
+function formatTimeRange(startTime, endTime) {
+  const start = parseClockTime(startTime);
+  const end = parseClockTime(endTime);
+  if (!start || !end) {
+    return [startTime, endTime].filter(Boolean).join('–') || 'Time TBA';
+  }
+  if (start.period === end.period) {
+    return `${start.hour12}:${start.minute}–${end.hour12}:${end.minute} ${end.period}`;
+  }
+  return `${start.hour12}:${start.minute} ${start.period}–${end.hour12}:${end.minute} ${end.period}`;
+}
+
+/** Formats a section type label such as Lecture or Quiz. */
+function formatSectionType(type) {
+  const normalized = String(type ?? '').trim().toLowerCase();
+  if (normalized === 'lecture') return 'Lecture';
+  if (normalized === 'quiz') return 'Quiz';
+  return normalized ? normalized[0].toUpperCase() + normalized.slice(1) : 'Section';
+}
+
+/** Formats all meeting windows of a section for inline course display. */
+function formatMeetingSummary(meetings) {
+  if (!Array.isArray(meetings) || meetings.length === 0) return 'Time TBA';
+  return meetings.map((meeting) => {
+    const days = Array.isArray(meeting?.days) ? meeting.days.join('') : '';
+    const range = formatTimeRange(meeting?.start_time, meeting?.end_time);
+    return [days, range].filter(Boolean).join(' ');
+  }).join(', ');
+}
+
+/** Renders assigned lecture and quiz section times for a course card item. */
+function createCourseSectionsList(sections) {
+  const list = document.createElement('ul');
+  list.className = 'course-sections';
+  for (const sec of sections) {
+    if (!sec || typeof sec !== 'object') continue;
+    const item = document.createElement('li');
+    if (String(sec.type ?? '').toLowerCase() === 'quiz') item.className = 'section-quiz';
+    const badge = document.createElement('span');
+    badge.className = 'section-badge';
+    badge.textContent = [formatSectionType(sec.type), sec.section].filter(Boolean).join(' ');
+    const time = document.createElement('span');
+    time.className = 'section-time';
+    time.textContent = formatMeetingSummary(sec.meetings);
+    item.append(badge, time);
+    if (sec.sln) {
+      const sln = document.createElement('span');
+      sln.className = 'section-sln';
+      sln.textContent = `SLN ${sec.sln}`;
+      item.append(sln);
+    }
+    list.append(item);
+  }
+  return list;
+}
+
+/** Collects and sorts all weekly meeting blocks for a quarter. */
+function collectWeeklyMeetings(courses, fallbackSchedule = []) {
+  const meetings = [];
+  for (const course of courses) {
+    if (!Array.isArray(course.sections)) continue;
+    for (const sec of course.sections) {
+      if (!Array.isArray(sec?.meetings)) continue;
+      for (const meeting of sec.meetings) {
+        if (!Array.isArray(meeting?.days)) continue;
+        for (const day of meeting.days) {
+          meetings.push({
+            day,
+            code: course.code,
+            section: sec.section ?? '',
+            type: sec.type ?? '',
+            sln: sec.sln ?? '',
+            start_time: meeting.start_time ?? '',
+            end_time: meeting.end_time ?? '',
+          });
+        }
+      }
+    }
+  }
+  const source = meetings.length ? meetings :
+      (Array.isArray(fallbackSchedule) ? fallbackSchedule : []);
+  return [...source].sort((a, b) =>
+    (WEEKDAY_ORDER.get(a.day) ?? 99) - (WEEKDAY_ORDER.get(b.day) ?? 99) ||
+    String(a.start_time ?? '').localeCompare(String(b.start_time ?? '')) ||
+    String(a.end_time ?? '').localeCompare(String(b.end_time ?? '')) ||
+    String(a.code ?? '').localeCompare(String(b.code ?? '')));
+}
+
+/** Renders weekday schedule grids for quarters with assigned meeting times. */
+function renderWeeklySchedules(groups) {
+  const weekly = document.querySelector('#schedule-weekly');
+  weekly.replaceChildren();
+  for (const group of groups) {
+    const meetings = collectWeeklyMeetings(group.courses, group.weeklySchedule);
+    if (meetings.length === 0) continue;
+    const card = document.createElement('section');
+    card.className = 'card weekly-schedule-card';
+    const heading = document.createElement('h3');
+    heading.textContent = `${group.quarter} weekly schedule`;
+    const hint = document.createElement('p');
+    hint.className = 'hint';
+    hint.textContent = 'Assigned lecture and quiz meeting times with no overlaps.';
+    const grid = document.createElement('div');
+    const hasWeekend = meetings.some((m) => m.day === 'Sa' || m.day === 'Su');
+    const visibleDays = hasWeekend ? WEEKDAY_NAMES : WEEKDAY_NAMES.slice(0, 5);
+    grid.className = hasWeekend ? 'weekly-grid weekly-grid-weekend' : 'weekly-grid';
+    for (const [dayCode, dayName] of visibleDays) {
+      const dayColumn = document.createElement('div');
+      dayColumn.className = 'weekly-day';
+      const dayHeading = document.createElement('h4');
+      dayHeading.textContent = dayName;
+      dayColumn.append(dayHeading);
+      const dayMeetings = meetings.filter((m) => m.day === dayCode);
+      if (dayMeetings.length === 0) {
+        const empty = document.createElement('p');
+        empty.className = 'weekly-empty';
+        empty.textContent = 'No scheduled classes';
+        dayColumn.append(empty);
+      } else {
+        const list = document.createElement('ul');
+        list.className = 'weekly-list';
+        for (const meeting of dayMeetings) {
+          const item = document.createElement('li');
+          item.className = String(meeting.type).toLowerCase() === 'quiz' ?
+              'weekly-item weekly-quiz' : 'weekly-item';
+          const time = document.createElement('span');
+          time.className = 'weekly-time';
+          time.textContent = formatTimeRange(meeting.start_time, meeting.end_time);
+          const code = document.createElement('strong');
+          code.className = 'weekly-course';
+          code.textContent = meeting.code || 'Course';
+          const meta = document.createElement('small');
+          meta.className = 'weekly-meta';
+          const sectionLabel = [formatSectionType(meeting.type), meeting.section].filter(Boolean).join(' ');
+          meta.textContent = [sectionLabel, meeting.sln ? `SLN ${meeting.sln}` : '']
+              .filter(Boolean).join(' · ');
+          item.append(time, code, meta);
+          list.append(item);
+        }
+        dayColumn.append(list);
+      }
+      grid.append(dayColumn);
+    }
+    card.append(heading, hint, grid);
+    weekly.append(card);
+  }
+  weekly.hidden = weekly.children.length === 0;
+}
+
 /** Restores a generated schedule from the URL, or leaves a fresh planner empty. */
 function renderSchedule(restoreOptions = false, importedAt = null) {
   if (!window.location.hash) return;
@@ -118,8 +292,11 @@ function renderSchedule(restoreOptions = false, importedAt = null) {
   const courseCount = groups.reduce((total, group) => total + group.courses.length, 0);
   const templateCount = groups.reduce((total, group) =>
     total + group.courses.filter((course) => course.isPlaceholder).length, 0);
+  const timedQuarters = groups
+      .filter((group) => collectWeeklyMeetings(group.courses, group.weeklySchedule).length > 0)
+      .map((group) => group.quarter);
   document.querySelector('#schedule-status').textContent = courseCount ?
-      `${courseCount} course${courseCount === 1 ? '' : 's'} recommended from your degree audit.${templateCount ? ` Includes ${templateCount} gen-ed template${templateCount === 1 ? '' : 's'}.` : ''}` :
+      `${courseCount} course${courseCount === 1 ? '' : 's'} recommended from your degree audit.${templateCount ? ` Includes ${templateCount} gen-ed template${templateCount === 1 ? '' : 's'}.` : ''}${timedQuarters.length ? ` Includes meeting times for ${timedQuarters.join(', ')}.` : ''}` :
       'No courses scheduled. Check your course limit and remaining requirements in the supported catalog.';
   container.replaceChildren();
   for (const {quarter, courses} of groups) {
@@ -133,6 +310,8 @@ function renderSchedule(restoreOptions = false, importedAt = null) {
       empty.textContent = 'No courses recommended yet.';
       section.append(empty);
     } else {
+      const quarterHasTimes = courses.some(
+          (course) => Array.isArray(course.sections) && course.sections.length > 0);
       const list = document.createElement('ul');
       for (const course of courses) {
         const item = document.createElement('li');
@@ -151,12 +330,23 @@ function renderSchedule(restoreOptions = false, importedAt = null) {
           credits.textContent = `${course.credits} credits`;
           item.append(credits);
         }
+        if (!course.isPlaceholder) {
+          if (Array.isArray(course.sections) && course.sections.length) {
+            item.append(createCourseSectionsList(course.sections));
+          } else if (quarterHasTimes) {
+            const noTimes = document.createElement('small');
+            noTimes.className = 'no-times';
+            noTimes.textContent = 'Meeting times not available';
+            item.append(noTimes);
+          }
+        }
         list.append(item);
       }
       section.append(list);
     }
     container.append(section);
   }
+  renderWeeklySchedules(groups);
 }
 
 /** Removes the schedule from the page and URL while leaving form values intact. */
@@ -164,6 +354,9 @@ function clearSchedule() {
   document.querySelector('.schedule-results').hidden = true;
   document.querySelector('#schedule-status').textContent = '';
   document.querySelector('#schedule-quarters').replaceChildren();
+  const weekly = document.querySelector('#schedule-weekly');
+  weekly.hidden = true;
+  weekly.replaceChildren();
   const notice = document.querySelector('#schedule-warnings');
   notice.hidden = true;
   notice.replaceChildren();
@@ -219,6 +412,7 @@ async function regenerateSchedule() {
     if (change !== auditChange) return;
     const data = {groups: groupSchedule(courses, undefined, scheduleQuarters(options)), warnings, options,
       auditImportedAt: importedDarsInfo?.importedAt ?? null};
+    console.log('Generated schedule:', data);
     window.history.replaceState(null, '', `#${encodeURIComponent(JSON.stringify(data))}`);
     renderSchedule();
     status = 'Schedule updated.';

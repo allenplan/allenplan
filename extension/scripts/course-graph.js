@@ -86,6 +86,11 @@ export class CourseGraph {
     }
   }
 
+  /** Whether section data was supplied for a course. */
+  hasSectionOptions(code) {
+    return this.#sectionOptions.has(code);
+  }
+
   /** Returns lecture and quiz combinations for a course, in catalog order. */
   getSectionOptions(code) {
     return this.#sectionOptions.get(code) ?? [];

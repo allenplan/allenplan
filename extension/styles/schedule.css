@@ -90,6 +90,130 @@ main:has(.schedule-results[hidden]) {
   padding: 8px;
 }
 
+.quarter .course-sections {
+  display: grid;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.quarter .course-sections li {
+  align-items: baseline;
+  background: #faf9f6;
+  border: 0;
+  border-left: 2px solid var(--uw-spirit-purple);
+  border-radius: 3px;
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 11px;
+  gap: 2px 6px;
+  line-height: 1.35;
+  padding: 4px 6px;
+}
+
+.quarter .course-sections li.section-quiz {
+  border-left-color: var(--uw-gold);
+}
+
+.section-badge {
+  color: var(--uw-purple);
+  font-weight: bold;
+}
+
+.section-time {
+  color: var(--ink);
+}
+
+.section-sln {
+  color: var(--muted);
+}
+
+.no-times {
+  font-style: italic;
+  margin-top: 4px;
+}
+
+#schedule-weekly {
+  margin-top: 16px;
+}
+
+.weekly-schedule-card {
+  font-size: 13px;
+  margin-bottom: 12px;
+  padding: 14px;
+}
+
+.weekly-schedule-card .hint {
+  margin: 0 0 12px;
+}
+
+.weekly-grid {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.weekly-grid-weekend {
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+}
+
+.weekly-day {
+  background: #faf9f6;
+  border: 1px solid var(--uw-web-gold);
+  border-radius: 6px;
+  min-width: 0;
+  padding: 8px;
+}
+
+.weekly-day h4 {
+  color: var(--uw-purple);
+  font-size: 12px;
+  font-weight: bold;
+  margin: 0 0 8px;
+}
+
+.weekly-list {
+  display: grid;
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.weekly-item {
+  background: #fff;
+  border: 1px solid var(--uw-web-gold);
+  border-left: 3px solid var(--uw-spirit-purple);
+  border-radius: 4px;
+  padding: 6px;
+}
+
+.weekly-item.weekly-quiz {
+  border-left-color: var(--uw-gold);
+}
+
+.weekly-time {
+  color: var(--uw-purple);
+  display: block;
+  font-size: 11px;
+  font-weight: bold;
+}
+
+.weekly-course {
+  display: block;
+  font-size: 12px;
+  margin-top: 2px;
+}
+
+.weekly-meta {
+  margin-top: 1px;
+}
+
+.weekly-empty {
+  color: var(--muted);
+  font-size: 11px;
+  margin: 0;
+}
+
 #schedule-warnings {
   grid-column: 1 / -1;
   margin-bottom: 0;
@@ -105,6 +229,10 @@ main:has(.schedule-results[hidden]) {
     max-width: 420px;
     width: 100%;
   }
+
+  .weekly-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 520px) {
@@ -113,6 +241,10 @@ main:has(.schedule-results[hidden]) {
   }
 
   #schedule-quarters {
+    grid-template-columns: 1fr;
+  }
+
+  .weekly-grid {
     grid-template-columns: 1fr;
   }
 }

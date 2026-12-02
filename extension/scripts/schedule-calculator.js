@@ -4,7 +4,9 @@ const WEEKDAYS = ['M', 'T', 'W', 'Th', 'F', 'Sa', 'Su'];
 
 /** Find a compatible choice of lecture and quiz sections for the entire course set. */
 function assignSections(graph, codes) {
-  const choices = codes.map((code) => ({code, options: graph.getSectionOptions(code)}))
+  const choices = codes
+      .filter((code) => graph.hasSectionOptions?.(code) ?? true)
+      .map((code) => ({code, options: graph.getSectionOptions(code)}))
       .sort((a, b) => a.options.length - b.options.length);
   const selected = new Map();
   const occupied = [];
@@ -27,7 +29,8 @@ function assignSections(graph, codes) {
     return false;
   }
 
-  return search(0) ? codes.map((code) => ({code, ...selected.get(code)})) : null;
+  return search(0) ? codes.filter((code) => selected.has(code))
+      .map((code) => ({code, ...selected.get(code)})) : null;
 }
 
 /** Expand section meetings into a weekly list ordered by weekday and start time. */
