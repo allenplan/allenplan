@@ -56,3 +56,20 @@ Please open a Github issue, including the following information:
 3. Expected behaivor.
 4. Device's OS, browser and version.
 5. Any additional context.
+
+## Repository Structure
+
+```text
+allenplan/
+├── .github/         Workflows and issue template
+├── docs/            Documentation
+├── extension/
+│   ├── assets/      Static assets
+│   ├── data/        Course JSON data
+│   ├── pages/       Frontend views
+│   ├── scripts/     Backend logic
+│   └── styles/      CSS styles
+├── reports/         Weekly team reports
+├── server/          Course data Cloudflare worker
+└── test/            Tests
+```
