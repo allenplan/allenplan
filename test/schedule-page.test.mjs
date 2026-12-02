@@ -50,14 +50,22 @@ async function loadPlanner(t, initial, storage = {}) {
       onChanged: {addListener: (handler) => { onStorageChange = handler; }},
     },
   };
-  globalThis.fetch = async () => ({ok: true, json: async () => [{
-    code: 'CSE 401', title: 'Compilers', credits_min: 4, credits_max: 4,
-    prerequisite_courses: [],
-  }]});
+  const requests = [];
+  globalThis.fetch = async (url) => {
+    requests.push(url);
+    // Background offerings refresh: pretend the Worker is unreachable.
+    if (url.startsWith('https://')) return new Response(null, {status: 503});
+    return {ok: true, json: async () => [{
+      code: 'CSE 401', title: 'Compilers', credits_min: 4, credits_max: 4,
+      prerequisite_courses: [],
+    }]};
+  };
+  t.mock.method(console, 'warn', () => {});
   await import(`../extension/scripts/schedule-page.js?test=${plannerInstance++}`);
   await new Promise((resolve) => setImmediate(resolve));
   return {
     element,
+    requests,
     setAudit(value) {
       audit = value;
       onStorageChange({importedDars: {newValue: value}}, 'local');
@@ -249,7 +257,8 @@ test('Computer Engineering major loads uw_ce catalogs instead of uw_cse core/fun
   ]);
   element('#max-cs-courses').value = '1';
   await element('#generate-schedule').listeners.click();
-  assert.deepEqual(fetched.sort(), [
+  // Course offerings (bundled copy, plus the background refresh) are covered by their own tests.
+  assert.deepEqual(fetched.filter((path) => !path.includes('offerings')).sort(), [
     'data/uw_ce_core_courses.json',
     'data/uw_ce_fundamental_courses.json',
     'data/uw_cse_courses.json',
@@ -278,7 +287,8 @@ test('Computer Science major uses uw_cse catalogs and does not load uw_ce catalo
     [{name: 'CSE 4XX', notes: 'https://www.cs.washington.edu/academics/undergraduate/degree-requirements/courses/#core'}],
   ]);
   await element('#generate-schedule').listeners.click();
-  assert.deepEqual(fetched.sort(), [
+  // Course offerings (bundled copy, plus the background refresh) are covered by their own tests.
+  assert.deepEqual(fetched.filter((path) => !path.includes('offerings')).sort(), [
     'data/uw_cse_core_courses.json',
     'data/uw_cse_courses.json',
     'data/uw_cse_fundamental_courses.json',
@@ -300,7 +310,8 @@ test('Data Science major loads uw_csed catalogs and prioritizes DS fundamentals 
   ]);
   element('#max-cs-courses').value = '1';
   await element('#generate-schedule').listeners.click();
-  assert.deepEqual(fetched.sort(), [
+  // Course offerings (bundled copy, plus the background refresh) are covered by their own tests.
+  assert.deepEqual(fetched.filter((path) => !path.includes('offerings')).sort(), [
     'data/uw_cse_core_courses.json',
     'data/uw_cse_courses.json',
     'data/uw_cse_fundamental_courses.json',
@@ -313,4 +324,53 @@ test('Data Science major loads uw_csed catalogs and prioritizes DS fundamentals 
   assert.equal(groups[0].courses[0].code, 'CSE 446');
   assert.equal(groups[1].courses[0].code, 'SOC 225');
   assert.equal(groups[2].courses[0].code, 'CSE 403');
+});
+
+test('opening the planner refreshes course offerings in the background', async (t) => {
+  const {requests} = await loadPlanner(t);
+  assert.deepEqual(requests.filter((url) => url.startsWith('https://')),
+      ['https://allenplan-offerings.baden-schroeder.workers.dev/v1/offerings.json']);
+});
+
+test('generated results show when and by whom each course is taught', async (t) => {
+  const {element} = await loadPlanner(t);
+  element('#desired-courses').value = 'CSE 401, CSE 402, CSE 403';
+  element('#start-quarter').value = 'Autumn';
+  element('#start-year').value = '2026';
+  const course = (code) => ({code, title: code, credits_min: 4, credits_max: 4, prerequisite_courses: []});
+  globalThis.fetch = async (path) => {
+    if (path.startsWith('https://')) return new Response(null, {status: 503});
+    const body = path === 'data/uw_cse_offerings.json' ? {
+      schemaVersion: 1, year: '2026-2027', courses: [
+        {code: 'CSE 401', quarters: {Winter: {status: 'offered', instructors: ['Bernstein'], sections: 1}}},
+        {code: 'CSE 402', quarters: {Autumn: {status: 'maybe'}}},
+        {code: 'CSE 403', quarters: {Autumn: {status: 'offered', instructors: [], sections: 1}}},
+      ],
+    } : path === 'data/uw_cse_courses.json' ? [course('CSE 401'), course('CSE 402'), course('CSE 403')] : [];
+    return {ok: true, json: async () => body};
+  };
+  await element('#generate-schedule').listeners.click();
+
+  const {groups} = JSON.parse(decodeURIComponent(window.location.hash.slice(1)));
+  assert.deepEqual(groups.map((group) => group.courses.map((c) => c.code)),
+      [['CSE 402', 'CSE 403'], ['CSE 401'], []]);
+  const notes = element('#schedule-quarters').children.map((section) =>
+    (section.children[1]?.children ?? []).map((item) => {
+      const note = item.children.find((child) => /offering/.test(child.className ?? ''));
+      return note && [note.className, note.textContent];
+    }));
+  assert.deepEqual(notes[0], [
+    ['offering unconfirmed', 'May be offered (not confirmed)'],
+    ['offering', 'Offered · instructor TBD'],
+  ]);
+  assert.deepEqual(notes[1], [['offering', 'Instructor: Bernstein']]);
+});
+
+test('older result URLs without offerings still render', async (t) => {
+  const {element} = await loadPlanner(t, {
+    groups: [{quarter: 'Autumn', courses: [{code: 'CSE 401', title: 'Compilers', credits: '4'}]}],
+    warnings: [],
+  });
+  const item = element('#schedule-quarters').children[0].children[1].children[0];
+  assert.deepEqual(item.children.map((child) => child.textContent), ['CSE 401 — Compilers', '4 credits']);
 });

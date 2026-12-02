@@ -19,14 +19,20 @@ export function courseCode(course) {
  * @param {!CourseGraph} graph Catalog prerequisite graph.
  * @param {!Array<!Object>} catalog Course catalog.
  * @param {!Array<!Object>} coreCatalog Allowed core courses.
+ * @param {{isOffered: (function(string): boolean|undefined)}=} options isOffered
+ *     limits placeholder choices, and their prerequisite chains, to courses
+ *     offered during the plan. Exact course goals are kept either way so the
+ *     planner can explain why they weren't scheduled.
  * @return {{desired: !Array<string>, warnings: !Array<string>}} Resolved goals.
  */
-export function resolveRequirements(requirements, completed, graph, catalog, coreCatalog) {
+export function resolveRequirements(requirements, completed, graph, catalog, coreCatalog,
+    {isOffered = () => true} = {}) {
   const desired = new Set();
   const warnings = [];
   const core = new Set(coreCatalog.map(courseCode));
   const available = catalog.filter((entry) =>
-    graph.getCourse(entry.code)?.schedulable && !completed.has(entry.code));
+    graph.getCourse(entry.code)?.schedulable && !completed.has(entry.code) &&
+    isOffered(entry.code));
   const pending = [];
   const creditGroups = new Map();
 
@@ -103,7 +109,7 @@ export function resolveRequirements(requirements, completed, graph, catalog, cor
           for (const code of chain) {
             const course = graph.getCourse(code);
             if (!done.has(code) && course?.schedulable && course.credits <= 18 &&
-                graph.prereqsSatisfied(code, done)) {
+                isOffered(code) && graph.prereqsSatisfied(code, done)) {
               done.add(code);
               progress = true;
             }

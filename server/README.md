@@ -38,6 +38,15 @@ Node, including the streaming parser at several chunk sizes.
 If you change parsing or the output format, bump `PARSER_VERSION` in `src/refresh.js`.
 The next run then re-parses even if the page hasn't changed.
 
+## Extension side
+`extension/scripts/offerings.js` caches the data in `chrome.storage.local`. The planner page refreshes
+it in the background, at most once a day, with `If-None-Match`. `getOfferings()` never waits on
+the network: it returns the cached copy or the bundled fallback,
+`extension/data/uw_cse_offerings.json`. Refresh the fallback before each release:
+```sh
+cd server && npm run export-bundled
+```
+
 ## Deploy (first time)
 ```sh
 cd server

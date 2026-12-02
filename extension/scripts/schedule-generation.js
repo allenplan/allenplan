@@ -1,4 +1,5 @@
 import {isCeMajor, isDsMajor, planDarsSchedule} from './schedule.mjs';
+import {getOfferings} from './offerings.js';
 import winter2027Catalog from '../uw_cse_courses_winter_2027.json' with {type: 'json'};
 
 const WINTER_2027_SECTIONS = new Map(
@@ -39,6 +40,9 @@ async function loadCatalog(path) {
 
 /**
  * Loads bundled catalogs and generates a schedule with the selected preferences.
+ * Course offerings come from the local cache (or the bundled copy) without
+ * waiting on the network. If they can't be loaded, the plan isn't restricted
+ * by the teaching schedule.
  * @param {!Array<!Array<!Object>>} audit Saved DARS result.
  * @param {!Object=} options Course limit, desired courses, and optional major.
  * @return {!Promise<!Object>} Recommended courses and unresolved requirements.
@@ -47,10 +51,11 @@ export async function generateFromAudit(audit, options = {}) {
   const computerEngineering = Boolean(options.computerEngineering) || isCeMajor(options.major);
   const familyKey = computerEngineering ? 'ce' : isDsMajor(options.major) ? 'ds' : 'cse';
   const family = CATALOG_FILES[familyKey];
-  const [catalogs, coreCatalog, fundamentalCatalogs] = await Promise.all([
+  const [catalogs, coreCatalog, fundamentalCatalogs, offerings] = await Promise.all([
     Promise.all(family.catalog.map(loadCatalog)),
     loadCatalog(family.core),
     Promise.all(family.fundamental.map(loadCatalog)),
+    getOfferings().catch(() => null),
   ]);
   const mergedCatalog = catalogs.flat().map((entry) => {
     const timing = WINTER_2027_SECTIONS.get(entry.code);
@@ -60,5 +65,6 @@ export async function generateFromAudit(audit, options = {}) {
     ...options,
     fundamentalCatalog: fundamentalCatalogs.flat(),
     computerEngineering,
+    offerings,
   });
 }

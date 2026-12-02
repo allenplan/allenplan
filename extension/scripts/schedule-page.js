@@ -1,5 +1,6 @@
 import {groupSchedule, isImportedDars, parseDesiredCourses, scheduleQuarters} from './schedule.mjs';
 import {generateFromAudit} from './schedule-generation.js';
+import {refreshOfferings} from './offerings.js';
 
 const generateButton = document.querySelector('#generate-schedule');
 const generateHint = document.querySelector('#generate-hint');
@@ -248,6 +249,27 @@ function renderWeeklySchedules(groups) {
   weekly.hidden = weekly.children.length === 0;
 }
 
+/**
+ * Describes when and by whom a course is taught, from the CSE teaching schedule.
+ * @param {?Object|undefined} offering Course offering for its quarter.
+ * @return {string} Display text, or '' when there's nothing to show.
+ */
+function offeringText(offering) {
+  switch (offering?.status) {
+    case 'offered': {
+      const names = offering.instructors ?? [];
+      if (names.length === 0) return 'Offered · instructor TBD';
+      return `${names.length === 1 ? 'Instructor' : 'Instructors'}: ${names.join(', ')}`;
+    }
+    case 'joint':
+      return offering.department ? `Offered through ${offering.department}` : 'Offered jointly';
+    case 'maybe':
+      return 'May be offered (not confirmed)';
+    default:
+      return '';
+  }
+}
+
 /** Restores a generated schedule from the URL, or leaves a fresh planner empty. */
 function renderSchedule(restoreOptions = false, importedAt = null) {
   if (!window.location.hash) return;
@@ -329,6 +351,13 @@ function renderSchedule(restoreOptions = false, importedAt = null) {
           const credits = document.createElement('small');
           credits.textContent = `${course.credits} credits`;
           item.append(credits);
+        }
+        const offering = offeringText(course.offering);
+        if (offering) {
+          const note = document.createElement('small');
+          note.className = course.offering.status === 'maybe' ? 'offering unconfirmed' : 'offering';
+          note.textContent = offering;
+          item.append(note);
         }
         if (!course.isPlaceholder) {
           if (Array.isArray(course.sections) && course.sections.length) {
@@ -442,3 +471,6 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
 });
 restoreAuditAvailability().then(restorePreferences);
+// Keeps the cached course offerings current (at most one request a day). This
+// runs in the background and never blocks generating a schedule.
+refreshOfferings();

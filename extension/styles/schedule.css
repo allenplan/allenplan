@@ -90,6 +90,10 @@ main:has(.schedule-results[hidden]) {
   padding: 8px;
 }
 
+.quarter .offering.unconfirmed {
+  font-style: italic;
+}
+
 .quarter .course-sections {
   display: grid;
   gap: 4px;

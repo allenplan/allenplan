@@ -1,6 +1,9 @@
 import {CourseGraph} from './course-graph.js';
-import {ScheduleCalculator, addEquivalentCompletions, isLanguageType, splitGenEdRequirements} from './schedule-calculator.js';
+import {
+  ScheduleCalculator, addEquivalentCompletions, isLanguageType, isSectionDataQuarter, splitGenEdRequirements,
+} from './schedule-calculator.js';
 import {courseCode, resolveRequirements} from './requirement-resolver.js';
+import {OfferingIndex, parseQuarter} from './offering-index.js';
 
 const QUARTERS = ['Autumn', 'Winter', 'Spring'];
 
@@ -90,7 +93,10 @@ export function scheduleFromDars(audit, catalog, coreCatalog = [], options = {})
  * @param {!Array<!Array<string|!Object>>} audit Finished and required courses.
  * @param {!Array<!Object>} catalog Course catalog.
  * @param {!Array<!Object>=} coreCatalog Allowed core-course choices.
- * @param {{maxCourses?: number, desired?: !Array<string>, startQuarter?: string, startYear?: number}=} options Preferences.
+ * @param {{maxCourses?: number, desired?: !Array<string>, startQuarter?: string, startYear?: number,
+ *     offerings?: ?Object}=} options Preferences. `offerings` is the CSE teaching-schedule data
+ *     (see offerings.js). When given, courses are only placed in quarters they're offered, and
+ *     each course gets an `offering` for display. When omitted, nothing is restricted.
  * @return {{courses: !Array<!Object>, warnings: !Array<string>}} Plan and limits.
  */
 export function planDarsSchedule(audit, catalog, coreCatalog = [], options = {}) {
@@ -116,11 +122,18 @@ export function planDarsSchedule(audit, catalog, coreCatalog = [], options = {})
       earnedLangCredits = (earnedLangCredits ?? 0) + credits;
     }
   }
+  const offerings = new OfferingIndex(options.offerings);
+  // Real sections from the UW time schedule (Winter 2027) prove a course is offered, even when the
+  // teaching schedule doesn't list it (e.g. CSE 472). Otherwise the teaching schedule decides.
+  const isOffered = (code, quarter) => (graph.hasSectionData && isSectionDataQuarter(quarter) &&
+      graph.getSectionOptions(code).length > 0) || offerings.isOffered(code, quarter);
+  const offeredDuringPlan = (code) => quarters.some((quarter) => isOffered(code, quarter));
   const {resolverRequirements, genEds, warnings: genEdWarnings} =
       splitGenEdRequirements(required, earnedLangCredits);
   const {desired, warnings} = resolveRequirements(
-      resolverRequirements, completed, graph, catalog, coreCatalog);
+      resolverRequirements, completed, graph, catalog, coreCatalog, {isOffered: offeredDuringPlan});
   warnings.push(...genEdWarnings);
+  warnings.push(...unpublishedQuarterWarnings(quarters, offerings));
   for (const code of parseDesiredCourses(requested.join(','))) {
     if (completed.has(code) || desired.includes(code)) continue;
     if (graph.getCourse(code)?.schedulable) {
@@ -147,18 +160,21 @@ export function planDarsSchedule(audit, catalog, coreCatalog = [], options = {})
         maxCredits: 18,
         remainingGenEds: genEds,
         earnedLangCredits,
+        isOffered,
       });
   const courses = plan.flatMap(({quarter, courses, placeholders = [], sections}) => {
     const sectionsByCode = new Map((sections ?? []).map((entry) => [entry.code, entry]));
     return [
       ...courses.map((code) => {
         const assignedSections = formatAssignedSections(sectionsByCode.get(code));
+        const offering = offerings.get(code, quarter);
         return {
           quarter,
           code,
           title: entries.get(code)?.title ?? '',
           credits: graph.getCourse(code).credits,
           ...(assignedSections.length ? {sections: assignedSections} : {}),
+          ...(offering ? {offering} : {}),
         };
       }),
       ...placeholders.map(({type, label, credits}) => ({
@@ -179,7 +195,11 @@ export function planDarsSchedule(audit, catalog, coreCatalog = [], options = {})
   }
   const scheduled = new Set(courses.map((course) => course.code));
   for (const code of desired) {
-    if (!scheduled.has(code)) {
+    if (scheduled.has(code)) continue;
+    if (!offeredDuringPlan(code)) {
+      warnings.push(`${code}: not offered in ${listQuarters(quarters)} according to the ` +
+          `${offerings.year} CSE teaching schedule.`);
+    } else {
       warnings.push(`${code}: could not fit this goal into the three-quarter plan with its prerequisites.`);
     }
   }
@@ -216,6 +236,59 @@ function formatAssignedSections(assigned) {
 }
 
 /**
+ * @param {!Array<string>} quarters
+ * @return {string} e.g. 'Autumn 2026, Winter 2027 or Spring 2027'.
+ */
+function listQuarters(quarters) {
+  return quarters.length > 1 ?
+      `${quarters.slice(0, -1).join(', ')} or ${quarters.at(-1)}` : quarters.join('');
+}
+
+/**
+ * Explains quarters whose teaching schedule isn't published yet, so courses
+ * there weren't checked against it.
+ * @param {!Array<string>} quarters
+ * @param {!OfferingIndex} offerings
+ * @return {!Array<string>}
+ */
+function unpublishedQuarterWarnings(quarters, offerings) {
+  if (offerings.year === null) return [];
+  const byYear = new Map();
+  for (const quarter of quarters.filter((q) => !offerings.covers(q))) {
+    const year = parseQuarter(quarter)?.academicYear ?? 'that year';
+    if (!byYear.has(year)) byYear.set(year, []);
+    byYear.get(year).push(quarter);
+  }
+  return [...byYear].map(([year, list]) => `${list.join(', ')}: the ${year} CSE teaching schedule ` +
+      `isn't published yet, so ${list.length === 1 ? 'this quarter wasn\'t' : 'these quarters weren\'t'} ` +
+      'checked for course availability.');
+}
+
+/**
+ * Keeps only the offering fields the results page displays (results are also
+ * restored from the URL, so fields can't be trusted).
+ * @param {*} offering
+ * @return {?Object}
+ */
+function displayOffering(offering) {
+  switch (offering?.status) {
+    case 'offered':
+      return {
+        status: 'offered',
+        instructors: Array.isArray(offering.instructors) ?
+          offering.instructors.filter((name) => typeof name === 'string' && name.trim())
+              .map((name) => name.trim()) : [],
+      };
+    case 'joint':
+      return {status: 'joint', department: String(offering.department ?? '').trim()};
+    case 'maybe':
+      return {status: 'maybe'};
+    default:
+      return null;
+  }
+}
+
+/**
  * Temporary mapping; replace or pass an adapter when the class API is defined.
  * @param {!Object} course A class instance; no serialization is required.
  * @return {!Object} Display fields: quarter, code, title, credits, and optional sections.
@@ -228,6 +301,7 @@ export function adaptCourse(course) {
     credits: course.credits,
     ...(course.isPlaceholder ? {isPlaceholder: true, type: course.type} : {}),
     ...(Array.isArray(course.sections) && course.sections.length ? {sections: course.sections} : {}),
+    ...(course.offering ? {offering: course.offering} : {}),
   };
 }
 
@@ -248,6 +322,7 @@ export function groupSchedule(classes, adapter = adaptCourse, quarters = QUARTER
     const group = groups.find((entry) =>
       entry.quarter.toLowerCase() === quarter) ?? unassigned;
     const sections = Array.isArray(display.sections) ? normalizeSections(display.sections) : [];
+    const offering = displayOffering(display.offering);
     group.courses.push({
       code: String(display.code ?? '').trim(),
       title: String(display.title ?? '').trim(),
@@ -256,6 +331,7 @@ export function groupSchedule(classes, adapter = adaptCourse, quarters = QUARTER
         isPlaceholder: true, type: String(display.type ?? '').trim(),
       } : {}),
       ...(sections.length ? {sections} : {}),
+      ...(offering ? {offering} : {}),
     });
   }
   return unassigned.courses.length ? [...groups, unassigned] : groups;

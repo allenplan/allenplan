@@ -293,3 +293,31 @@ test('Winter plans defer a course when its required quiz cannot fit', () => {
   const [untimed] = ScheduleCalculator.planQuarters(graph, [], ['Winter 2027'], {...options, includeTimes: false});
   assert.deepEqual(untimed, {quarter: 'Winter 2027', courses: ['CSE 100', 'CSE 150'], credits: 8});
 });
+
+test('ScheduleCalculator: planQuarters() only places courses in quarters they are offered', () => {
+  const graph = CourseGraph.fromCatalog(catalog);
+  const offered = { 'CSE 100': ['Q1'], 'CSE 200': ['Q3'], 'CSE 300': ['Q1', 'Q2', 'Q3'] };
+  const asked = [];
+  const plan = ScheduleCalculator.planQuarters(graph, new Set(), ['Q1', 'Q2', 'Q3'], {
+    desired: ['CSE 300'],
+    isOffered: (code, quarter) => {
+      asked.push(quarter);
+      return offered[code]?.includes(quarter) ?? true;
+    },
+  });
+  // CSE 200 waits for Q3, so CSE 300 can't follow it inside the plan.
+  assert.deepStrictEqual(plan.map((q) => q.courses), [['CSE 100'], [], ['CSE 200']]);
+  assert.deepStrictEqual([...new Set(asked)], ['Q1', 'Q2', 'Q3']);
+});
+
+test('ScheduleCalculator: resolveRequirements() skips placeholder choices that are not offered', () => {
+  const graph = CourseGraph.fromCatalog(catalog);
+  const offered = (code) => code !== 'CSE 100';
+  const { desired, warnings } = resolveRequirements(
+    [{ name: 'CSE 1XX' }, { name: 'CSE 300' }], new Set(), graph, catalog, [], { isOffered: offered });
+  // CSE 100 is skipped for the 1XX slot, so the next choice (CSE 123) fills it. CSE 300 stays a
+  // goal (as an exact course) even though its chain needs CSE 100, so the planner can explain why
+  // it isn't scheduled.
+  assert.deepStrictEqual(desired, ['CSE 300', 'CSE 123']);
+  assert.deepStrictEqual(warnings, []);
+});

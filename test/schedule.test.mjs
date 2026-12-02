@@ -269,3 +269,103 @@ test('Computer Engineering mode schedules E E courses, prioritizes CE fundamenta
   // E E 205 is satisfied by E E 215; CSE 369 (fundamental) unlocks CSE 371 (fundamental) ahead of CSE 401 (core).
   assert.deepEqual(courses.map((course) => course.code), ['CSE 369', 'CSE 371', 'CSE 401']);
 });
+
+/** Offerings data in the Worker's format for the given code -> quarter entries. */
+function offerings(courses, year = '2026-2027') {
+  return {
+    schemaVersion: 1, year, sourceUrl: 'x', sourceLastModified: null,
+    courses: Object.entries(courses).map(([code, quarters]) => ({code, title: code, tag: null, quarters})),
+  };
+}
+const by = (...instructors) => ({status: 'offered', instructors, sections: instructors.length || 1});
+const autumn2026 = {startQuarter: 'Autumn', startYear: 2026};
+
+test('offerings move courses to the quarters they are taught and add instructors', () => {
+  const {courses, warnings} = planDarsSchedule([[], ['CSE 300']], catalog, [], {
+    ...autumn2026,
+    offerings: offerings({
+      'CSE 100': {Autumn: by('Ada')},
+      'CSE 200': {Spring: by('Grace', 'Linus')},
+      'CSE 300': {Autumn: by('Alan')},
+    }),
+  });
+  assert.deepEqual(courses, [
+    {quarter: 'Autumn 2026', code: 'CSE 100', title: 'Course 100', credits: 4,
+      offering: {status: 'offered', instructors: ['Ada']}},
+    {quarter: 'Spring 2027', code: 'CSE 200', title: 'Course 200', credits: 4,
+      offering: {status: 'offered', instructors: ['Grace', 'Linus']}},
+  ]);
+  assert.deepEqual(warnings,
+      ['CSE 300: could not fit this goal into the three-quarter plan with its prerequisites.']);
+});
+
+test('a goal that is not offered during the plan gets a specific warning', () => {
+  const {courses, warnings} = planDarsSchedule([[], ['CSE 401']], choices, [], {
+    ...autumn2026, offerings: offerings({'CSE 301': {Autumn: by('Ada')}}),
+  });
+  assert.deepEqual(courses, []);
+  assert.deepEqual(warnings, ['CSE 401: not offered in Autumn 2026, Winter 2027 or Spring 2027 ' +
+      'according to the 2026-2027 CSE teaching schedule.']);
+});
+
+test('placeholder slots choose courses that are offered during the plan', () => {
+  // Alphabetically CSE 401 would be chosen first, but only CSE 402 is offered.
+  const {courses, warnings} = planDarsSchedule([[], [{name: 'CSE 4XX'}]], choices, [], {
+    ...autumn2026, offerings: offerings({'CSE 402': {Winter: {status: 'joint', department: 'ECE'}}}),
+  });
+  assert.deepEqual(courses, [{quarter: 'Winter 2027', code: 'CSE 402', title: 'CSE 402', credits: 4,
+    offering: {status: 'joint', department: 'ECE'}}]);
+  assert.deepEqual(warnings, []);
+});
+
+test('quarters past the published schedule are not restricted, with a warning', () => {
+  const {courses, warnings} = planDarsSchedule([[], ['CSE 401']], choices, [], {
+    startQuarter: 'Spring', startYear: 2027, offerings: offerings({'CSE 301': {Autumn: by('Ada')}}),
+  });
+  assert.deepEqual(courses, [{quarter: 'Autumn 2027', code: 'CSE 401', title: 'CSE 401', credits: 4}]);
+  assert.deepEqual(warnings, ['Autumn 2027, Winter 2028: the 2027-2028 CSE teaching schedule ' +
+      'isn\'t published yet, so these quarters weren\'t checked for course availability.']);
+});
+
+test('invalid offerings data leaves the plan unrestricted', () => {
+  const plain = planDarsSchedule([[], ['CSE 300']], catalog, [], autumn2026);
+  for (const bad of [null, [], {schemaVersion: 1, year: '2026-2027', courses: []}]) {
+    assert.deepEqual(planDarsSchedule([[], ['CSE 300']], catalog, [], {...autumn2026, offerings: bad}),
+        plain);
+  }
+});
+
+test('groupSchedule keeps only displayable offering fields', () => {
+  const [group] = groupSchedule([
+    {quarter: 'Autumn', code: 'CSE 1', offering: {status: 'offered', instructors: [' Ada ', 7, ''],
+      sections: 2, extra: 'x'}},
+    {quarter: 'Autumn', code: 'CSE 2', offering: {status: 'joint', department: 'ECE', extra: 1}},
+    {quarter: 'Autumn', code: 'CSE 3', offering: {status: 'maybe'}},
+    {quarter: 'Autumn', code: 'CSE 4', offering: {status: 'merged', mergedWith: 'CSE 1'}},
+    {quarter: 'Autumn', code: 'CSE 5', offering: 'nonsense'},
+  ]);
+  assert.deepEqual(group.courses.map((course) => course.offering), [
+    {status: 'offered', instructors: ['Ada']},
+    {status: 'joint', department: 'ECE'},
+    {status: 'maybe'},
+    undefined,
+    undefined,
+  ]);
+});
+
+test('real Winter 2027 sections count as offered, and other departments are not restricted', () => {
+  // The teaching schedule lists neither course, but CSE 401 has real Winter 2027 sections
+  // (as CSE 472 does in the bundled data) and E E 205 isn't a CSE course.
+  const lecture = {section: 'A', type: 'lecture', sln: '10001',
+    meetings: [{days: ['M', 'W'], start_time: '10:30', end_time: '11:20'}]};
+  const timed = [{...entry('CSE 401'), sections: [lecture], quiz_sections: []}, entry('E E 205')];
+  const {courses, warnings} = planDarsSchedule([[], ['CSE 401', 'E E 205']], timed, [], {
+    startQuarter: 'Winter', startYear: 2027, offerings: offerings({'CSE 301': {Winter: by('Ada')}}),
+  });
+  assert.deepEqual(courses.map(({quarter, code}) => `${quarter} ${code}`),
+      ['Winter 2027 CSE 401', 'Winter 2027 E E 205']);
+  assert.equal(courses[0].sections[0].sln, '10001');
+  assert.equal(courses[0].offering, undefined, 'no teaching-schedule entry to show');
+  // The plan runs into Autumn 2027, which is past the published 2026-27 schedule.
+  assert.deepEqual(warnings.filter((warning) => !warning.startsWith('Autumn 2027:')), []);
+});

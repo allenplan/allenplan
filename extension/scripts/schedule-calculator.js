@@ -2,6 +2,15 @@ import csCoreCatalog from '../data/uw_cse_core_courses.json' with {type: 'json'}
 
 const WEEKDAYS = ['M', 'T', 'W', 'Th', 'F', 'Sa', 'Su'];
 
+/**
+ * Whether a quarter label is one the bundled section data covers (Winter 2027).
+ * @param {string} quarter e.g. 'Winter 2027', or 'Winter' with no year.
+ * @return {boolean}
+ */
+export function isSectionDataQuarter(quarter) {
+  return /^Winter(?: 2027)?$/i.test(String(quarter).trim());
+}
+
 /** Find a compatible choice of lecture and quiz sections for the entire course set. */
 function assignSections(graph, codes) {
   const choices = codes
@@ -528,6 +537,9 @@ export class ScheduleCalculator {
    * @param {number} [options.maxTotalCredits] same, for credits (DEFAULT_MAX_TOTAL_CREDITS)
    * @param {(a: string, b: string) => boolean} [options.conflicts]
    * @param {boolean} [options.includeTimes] Use section data for Winter 2027 (also accepts Winter).
+   * @param {(code: string, quarter: string) => boolean} [options.isOffered] whether a course can be
+   * taken in a quarter (e.g. from the CSE teaching schedule). Courses it rejects are skipped that
+   * quarter and stay eligible for later ones. When omitted, every course is offered every quarter.
    * @param {[string, string|string[], number][]} [options.takenGenEds] non-CSE courses already taken,
    * each `[name, courseType, credits]`. Passing this (even as `[]`) turns on placeholders for the
    * types that still need credits; leaving it out gives the original CSE-only plan.
@@ -558,6 +570,7 @@ export class ScheduleCalculator {
       maxTotalCredits,
       conflicts,
       includeTimes = graph.hasSectionData,
+      isOffered = null,
       takenGenEds = null,
       remainingGenEds = null,
       requirements = genEdRequirements(),
@@ -574,8 +587,13 @@ export class ScheduleCalculator {
     const totalCreditCap = maxTotalCredits ?? DEFAULT_MAX_TOTAL_CREDITS;
 
     const plan = quarters.map((quarter) => {
-      const timed = includeTimes && graph.hasSectionData && /^Winter(?: 2027)?$/i.test(quarter.trim());
+      const timed = includeTimes && graph.hasSectionData && isSectionDataQuarter(quarter);
       const scores = ScheduleCalculator.scoreEligible(graph, done, { desired, fundamental, core });
+      if (isOffered) {
+        for (const code of scores.keys()) {
+          if (!isOffered(code, quarter)) scores.delete(code);
+        }
+      }
       const { courses } = ScheduleCalculator.bestSchedule(scores, {
         // Explicit totals also limit CSE courses; omitted totals leave the original caps alone.
         maxCourses: Math.min(maxCourses, maxTotalCourses ?? Infinity),

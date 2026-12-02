@@ -6,7 +6,8 @@
   "scripts": {
     "test": "node --test",
     "dev": "wrangler dev --test-scheduled",
-    "deploy": "wrangler deploy"
+    "deploy": "wrangler deploy",
+    "export-bundled": "node scripts/export-bundled.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.168.0"
