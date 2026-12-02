@@ -307,3 +307,12 @@ test('POST /v1/refresh?target=ratings runs the ratings job, with the token', asy
       request('/v1/refresh?target=nope', {method: 'POST', headers: auth}), env, actions);
   assert.equal(bad.status, 400);
 });
+
+test('reviewed overrides resolve both names that are ambiguous on RMP', async () => {
+  const {INSTRUCTOR_OVERRIDES} = await import('../src/instructor-overrides.js');
+  assert.equal(INSTRUCTOR_OVERRIDES['R. Anderson'], 1356337);
+  assert.equal(INSTRUCTOR_OVERRIDES['Champion'], 2380331);
+  for (const id of Object.values(INSTRUCTOR_OVERRIDES)) {
+    assert.ok(id === null || (Number.isInteger(id) && id > 0));
+  }
+});
