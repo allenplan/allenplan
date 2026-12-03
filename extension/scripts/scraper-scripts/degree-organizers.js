@@ -498,7 +498,7 @@ function EngineeringOrganizer(requirements) {
             }
         } else if (offsetParentClassList.contains("CE-MAT124") || offsetParentClassList.contains("CEMAT124")) {
             const text = requirements[i].innerText;
-            const category_num = getCategoryAmt(text);
+            const category_num = getCategoryNum(text);
             switch (category_num) {
                 case 1:
                     course_list.push(["MATH 124", "CE-MATH", 5, "required"]);
