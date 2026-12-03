@@ -385,8 +385,6 @@ function renderSchedule({groups, warnings}) {
     }
     container.append(section);
   }
-  document.querySelector('#ratings-attribution').hidden = !groups.some(({courses}) =>
-    courses.some((course) => course.offering?.ratings));
   scheduleGenerated = true;
 }
 
@@ -445,7 +443,6 @@ function clearSchedule() {
   const weekly = document.querySelector('#schedule-weekly');
   weekly.hidden = true;
   weekly.replaceChildren();
-  document.querySelector('#ratings-attribution').hidden = true;
   const notice = document.querySelector('#schedule-warnings');
   notice.hidden = true;
   notice.replaceChildren();

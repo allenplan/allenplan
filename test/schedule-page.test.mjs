@@ -714,7 +714,7 @@ function allText(element) {
   return element.textContent + element.children.map(allText).join('');
 }
 
-test('instructor ratings link to RateMyProfessors and add the credit line', async (t) => {
+test('instructor ratings link to RateMyProfessors', async (t) => {
   const {element} = await loadPlanner(t);
   element('#desired-courses').value = 'CSE 401, CSE 403';
   const course = (code) => ({code, title: code, credits_min: 4, credits_max: 4, prerequisite_courses: []});
@@ -749,5 +749,4 @@ test('instructor ratings link to RateMyProfessors and add the credit line', asyn
   ]);
   const unrated = note(rows.find((row) => /CSE 403/.test(row.children[0].textContent)));
   assert.equal(unrated.textContent, 'Instructor: Cy');
-  assert.equal(element('#ratings-attribution').hidden, false);
 });
