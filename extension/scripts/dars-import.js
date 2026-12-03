@@ -62,7 +62,7 @@ export async function importDarsFromTab(expectedMajor) {
   if (!Number.isInteger(tab?.id) || !isDarsTab(tab)) {
     throw new Error('Open your DARS degree audit and try again.');
   }
-  const result = await readAudit(tab.id, chrome.runtime.getURL('scripts/darsScraper.js'), expectedMajor);
+  const result = await readAudit(tab.id, chrome.runtime.getURL('scripts/dars-scraper.js'), expectedMajor);
   if (!isImportedDars(result.audit)) {
     throw new Error('The scraper did not return valid course lists. Reload your audit and try again.');
   }

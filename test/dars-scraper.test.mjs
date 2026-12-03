@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {retrieveFinishedClasses} from '../extension/scripts/darsScraper.js'
-import {retrieveRequiredClasses} from '../extension/scripts/darsScraper.js'
-import {returnFilter} from '../extension/scripts/scraper_scripts/degreeFilters.js'
+import {retrieveFinishedClasses} from '../extension/scripts/dars-scraper.js'
+import {retrieveRequiredClasses} from '../extension/scripts/dars-scraper.js'
+import {returnFilter} from '../extension/scripts/scraper-scripts/degree-filters.js'
 import {Course} from '../extension/scripts/classes.js'
 
 // Finished courses

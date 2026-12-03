@@ -5,8 +5,8 @@
 /**
  * Interface to choose which filter function to use depending on the major
  * @param {string} major_name the major that is chosen to search for courseTypes
- * @param {NodeList} completed the list of classes that the user has completed, returned from getFinishedCourses from ../darsScraper.js
- * @param {NodeList} required the approximate list of classes, returned from getRequiredCourses from ../darsScraper.js
+ * @param {NodeList} completed the list of classes that the user has completed, returned from getFinishedCourses from ../dars-scraper.js
+ * @param {NodeList} required the approximate list of classes, returned from getRequiredCourses from ../dars-scraper.js
  * @returns a new Course list of required courses that removed already completed classes from the required list
  */
 export function returnFilter(major_name, completed, required) {

@@ -5,7 +5,7 @@
 /**
  * Interface to choose which requirement function to use depending on the major
  * @param {string} major_name the major that is chosen to search for courseTypes
- * @param {NodeList} required the approximate list of classes that the parseDARSDocumentRequirements from ../darsScraper.js returned
+ * @param {NodeList} required the approximate list of classes that the parseDARSDocumentRequirements from ../dars-scraper.js returned
  * @returns a new Course list of required courses that removed already completed classes from the required list
  */
 export function returnRequiredOrganizer(major_name, required) {

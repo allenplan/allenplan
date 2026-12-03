@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {CourseOffering} from '../extension/scripts/classes.js'
-import {retrieveOfferingsFromList} from '../extension/scripts/courseOfferingsScraper.js'
+import {retrieveOfferingsFromList} from '../extension/scripts/course-offerings-scraper.js'
 
 // Course Offering Test Classes //
 const expected_CourseOffering1 = 

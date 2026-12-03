@@ -10,7 +10,7 @@
   },
   "web_accessible_resources": [
     {
-      "resources": ["scripts/darsScraper.js", "scripts/classes.js", "scripts/scraper_scripts/degreeCourseType.js", "scripts/scraper_scripts/degreeFilters.js", "scripts/scraper_scripts/degreeOrganizers.js"],
+      "resources": ["scripts/dars-scraper.js", "scripts/classes.js", "scripts/scraper-scripts/degree-course-type.js", "scripts/scraper-scripts/degree-filters.js", "scripts/scraper-scripts/degree-organizers.js"],
       "matches": ["https://myplan.uw.edu/*"]
     }
   ],

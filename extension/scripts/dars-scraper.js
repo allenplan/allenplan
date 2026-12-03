@@ -1,7 +1,7 @@
 import { Course } from './classes.js'
-import { returnCourseType } from './scraper_scripts/degreeCourseType.js';
-import { returnFilter } from './scraper_scripts/degreeFilters.js';
-import { returnRequiredOrganizer } from './scraper_scripts/degreeOrganizers.js';
+import { returnCourseType } from './scraper-scripts/degree-course-type.js';
+import { returnFilter } from './scraper-scripts/degree-filters.js';
+import { returnRequiredOrganizer } from './scraper-scripts/degree-organizers.js';
 
 // CONSTANTS
 
